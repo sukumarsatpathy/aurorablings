@@ -224,7 +224,7 @@ class RazorpayProvider(BasePaymentProvider):
             "currency": currency or "INR",
             "accept_partial": False,
             "reference_id": order_id,
-            "description": f"Aurora Blings Order {order_id}",
+            "description": _order_description(order_id, metadata),
             "customer": {
                 "name": customer_name or "Customer",
                 "email": customer_email or "",
@@ -386,7 +386,7 @@ class RazorpayProvider(BasePaymentProvider):
             "usage": "single_use",
             "fixed_amount": True,
             "payment_amount": amount_paise,
-            "description": f"Order {order_id}",
+            "description": _order_description(order_id, metadata),
             "close_by": close_by,
             "notes": {"order_id": order_id, **(metadata or {})},
         }
@@ -547,3 +547,15 @@ class RazorpayProvider(BasePaymentProvider):
             )
         except Exception as exc:
             return StatusResult(success=False, provider_ref=provider_ref, status="failed", error=str(exc))
+
+
+def _order_description(order_id: str, metadata: dict | None) -> str:
+    """
+    The description Razorpay shows on a QR / payment link and in the dashboard.
+
+    Uses the order number (``AB-...``) when the caller passed one in metadata —
+    that is what staff and customers actually see on the bill — and falls back
+    to the order id otherwise, which keeps callers that don't send one unchanged.
+    """
+    reference = str((metadata or {}).get("order_number") or "").strip() or order_id
+    return f"Aurora Blings Order {reference}"[:255]

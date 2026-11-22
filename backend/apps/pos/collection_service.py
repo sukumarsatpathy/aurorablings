@@ -43,16 +43,18 @@ PAYTM_PROVIDER = "paytm"
 
 def counter_upi_provider() -> str:
     """
-    Which rail the counter uses for UPI: ``"paytm"`` (default) or ``"razorpay"``.
+    Which rail the counter uses for UPI: ``"razorpay"`` (default) or ``"paytm"``.
 
-    A setting rather than a code change, so the old Razorpay QR flow is still
-    one admin edit away if it is ever needed again. Anything unrecognised falls
-    back to Paytm, because that is the device actually on the counter.
+    Razorpay is the default: every sale gets its own single-use, fixed-amount
+    dynamic QR, confirmed by the signed webhook, with the order number on it.
+    The Paytm Soundbox flow is still one admin edit away (set the
+    ``pos_upi_provider`` setting to ``paytm``). Anything unrecognised falls back
+    to Razorpay, so a typo in the setting never leaves the till without a QR.
     """
     from apps.features.services import get_setting
 
-    value = str(get_setting("pos_upi_provider", default=PAYTM_PROVIDER) or PAYTM_PROVIDER).strip().lower()
-    return PROVIDER if value == PROVIDER else PAYTM_PROVIDER
+    value = str(get_setting("pos_upi_provider", default=PROVIDER) or PROVIDER).strip().lower()
+    return PAYTM_PROVIDER if value == PAYTM_PROVIDER else PROVIDER
 
 
 def build_upi_uri(*, vpa: str, payee_name: str, amount: Decimal, note: str) -> str:
@@ -220,6 +222,10 @@ def create_upi_collection(
         "channel": "pos",
         "transaction_id": str(txn.id),
         "terminal": order.pos_terminal.code if order.pos_terminal_id else "",
+        # Human-readable reference. The provider puts it in the QR's description
+        # and notes, so the payment can be matched to the bill in the Razorpay
+        # dashboard / settlement report without looking up a UUID.
+        "order_number": order.order_number or "",
     }
 
     try:

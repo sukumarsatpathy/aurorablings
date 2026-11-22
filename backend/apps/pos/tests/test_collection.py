@@ -27,9 +27,8 @@ def qr_ok(**kwargs):
     )
 
 
-# These pin the Razorpay dynamic-QR path, which the counter no longer uses by
-# default (Paytm is). It is still reachable via the pos_upi_provider setting, so
-# it keeps its tests; the Paytm path has its own in test_paytm_upi.py.
+# These pin the Razorpay dynamic-QR path — the counter default. The Paytm path
+# (selectable via the pos_upi_provider setting) has its own in test_paytm_upi.py.
 @patch("apps.pos.collection_service.counter_upi_provider", lambda: "razorpay")
 class CollectionTests(TestCase):
     def setUp(self):
@@ -61,6 +60,46 @@ class CollectionTests(TestCase):
         self.assertEqual(result["kind"], "qr")
         self.assertEqual(result["amount"], "2798.00")
         self.assertEqual(mock_qr.call_args.kwargs["amount"], Decimal("2798.00"))
+
+    @patch("apps.payments.providers.razorpay.RazorpayProvider.create_qr_code")
+    def test_qr_carries_the_order_number(self, mock_qr):
+        """The order number rides in the QR's notes (and so its description),
+        so a payment can be matched to the bill without a UUID lookup. The
+        webhook still matches on order_id, which must stay the UUID."""
+        mock_qr.side_effect = lambda **kw: qr_ok(**kw)
+        collection_service.create_upi_collection(order=self.order, staff=self.staff)
+
+        kwargs = mock_qr.call_args.kwargs
+        self.assertEqual(kwargs["order_id"], str(self.order.id))
+        self.assertEqual(kwargs["metadata"]["order_number"], self.order.order_number)
+        self.assertTrue(self.order.order_number)
+
+    def test_razorpay_payload_description_uses_the_order_number(self):
+        from apps.payments.providers.razorpay import RazorpayProvider
+
+        provider = RazorpayProvider.__new__(RazorpayProvider)
+        provider.key_id, provider.key_secret = "rzp_test_x", "secret"
+        provider.base_url = "https://api.razorpay.com/v1"
+        provider._load_runtime_config = lambda: None
+
+        class Resp:
+            status_code = 200
+            content = b"{}"
+            def json(self):
+                return {"id": "qr_1", "image_url": "u", "image_content": "upi://pay?x", "payment_amount": 10000}
+
+        with patch("requests.post", return_value=Resp()) as post:
+            provider.create_qr_code(
+                order_id=str(self.order.id), amount=Decimal("100.00"),
+                metadata={"order_number": self.order.order_number, "channel": "pos"},
+            )
+        payload = post.call_args.kwargs["json"]
+        self.assertEqual(payload["description"], f"Aurora Blings Order {self.order.order_number}")
+        self.assertEqual(payload["notes"]["order_number"], self.order.order_number)
+        self.assertEqual(payload["notes"]["order_id"], str(self.order.id))
+        self.assertEqual(payload["payment_amount"], 10000)
+        self.assertTrue(payload["fixed_amount"])
+        self.assertEqual(payload["usage"], "single_use")
 
     @patch("apps.payments.providers.razorpay.RazorpayProvider.create_qr_code")
     def test_a_fully_paid_order_cannot_raise_another_qr(self, mock_qr):

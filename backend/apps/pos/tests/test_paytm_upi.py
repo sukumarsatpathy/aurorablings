@@ -32,6 +32,9 @@ def set_setting(key, value):
 class PaytmUpiTests(TestCase):
     def setUp(self):
         cache.clear()
+        # Razorpay is the counter default again; these pin the Paytm path,
+        # which stays selectable through the setting.
+        set_setting("pos_upi_provider", "paytm")
         self.staff = User.objects.create_user(
             email="priya@aurorablings.com", password="x", first_name="P", last_name="S",
             role=UserRole.STAFF,
@@ -49,11 +52,22 @@ class PaytmUpiTests(TestCase):
 
     # ── Which rail ────────────────────────────────────────────
 
-    def test_paytm_is_the_default_counter_rail(self):
+    def test_paytm_is_still_selectable(self):
         self.assertEqual(collection_service.counter_upi_provider(), "paytm")
 
-    def test_razorpay_is_still_selectable(self):
+    def test_razorpay_is_the_default_counter_rail(self):
+        AppSetting.objects.filter(key="pos_upi_provider").delete()
+        cache.clear()
+        self.assertEqual(collection_service.counter_upi_provider(), "razorpay")
+
+    def test_razorpay_after_the_migration(self):
         set_setting("pos_upi_provider", "razorpay")
+        cache.clear()
+        self.assertEqual(collection_service.counter_upi_provider(), "razorpay")
+
+    def test_an_unrecognised_value_falls_back_to_razorpay(self):
+        set_setting("pos_upi_provider", "phonepe")
+        cache.clear()
         self.assertEqual(collection_service.counter_upi_provider(), "razorpay")
 
     # ── The code on screen ────────────────────────────────────
@@ -200,6 +214,7 @@ class PaytmUpiTests(TestCase):
 class PaytmUpiApiTests(TestCase):
     def setUp(self):
         cache.clear()
+        set_setting("pos_upi_provider", "paytm")
         self.staff = User.objects.create_user(
             email="priya@aurorablings.com", password="x", first_name="P", last_name="S",
             role=UserRole.STAFF,
