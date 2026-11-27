@@ -293,3 +293,78 @@ class POSExpense(models.Model):
     @property
     def is_voided(self) -> bool:
         return self.voided_at is not None
+
+
+# ─────────────────────────────────────────────────────────────
+#  Receipts — every paper copy that left the thermal printer
+# ─────────────────────────────────────────────────────────────
+
+class POSReceiptPrint(models.Model):
+    """
+    One row per receipt printed, for counter sales and online orders alike.
+
+    The first print of an order is the original; every later one is stamped
+    DUPLICATE COPY. Counting on the server rather than on the laptop means a
+    reprint from the admin page after a browser refresh is still a duplicate.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    order = models.ForeignKey(
+        "orders.Order", on_delete=models.CASCADE, related_name="receipt_prints",
+    )
+    copy_number = models.PositiveIntegerField()
+    printed_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="pos_receipt_prints",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        verbose_name = _("receipt print")
+        verbose_name_plural = _("receipt prints")
+        ordering = ["created_at"]
+
+    def __str__(self):
+        return f"{self.order_id} copy {self.copy_number}"
+
+
+# ─────────────────────────────────────────────────────────────
+#  Phone photo handoff — laptop shows a QR, phone takes the picture
+# ─────────────────────────────────────────────────────────────
+
+class POSPhotoHandoff(models.Model):
+    """
+    A short-lived, upload-only slot that a phone can post photos into.
+
+    The laptop creates it and shows its token as a QR. Whoever holds the token
+    can add a few images until it expires — nothing else: no read of any other
+    record, no login. The laptop (signed in as staff) collects the images.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    token = models.CharField(max_length=64, unique=True)
+    created_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="pos_photo_handoffs",
+    )
+    purpose = models.CharField(max_length=40, default="quick_item", blank=True)
+    expires_at = models.DateTimeField(db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        verbose_name = _("phone photo handoff")
+        verbose_name_plural = _("phone photo handoffs")
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"handoff {self.id} ({self.photos.count()} photos)"
+
+
+class POSHandoffPhoto(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    handoff = models.ForeignKey(POSPhotoHandoff, on_delete=models.CASCADE, related_name="photos")
+    image = models.ImageField(upload_to="pos/handoff/%Y/%m/")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]

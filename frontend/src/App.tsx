@@ -55,6 +55,7 @@ const AccountLogoutPage = lazy(() => import('./pages/account/AccountLogoutPage')
 // this chunk on the storefront, and the storefront should not pay for it either.
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then(m => ({ default: m.NotFoundPage })));
 const PosPage = lazy(() => import('./pages/pos/PosPage').then(m => ({ default: m.PosPage })));
+const PhoneSnapPage = lazy(() => import('./pages/pos/PhoneSnapPage').then(m => ({ default: m.PhoneSnapPage })));
 const DashboardLayout = lazy(() => import('./components/layouts/DashboardLayout').then(m => ({ default: m.DashboardLayout })));
 const Dashboard = lazy(() => import('./pages/admin/Dashboard').then(m => ({ default: m.Dashboard })));
 const ProductManagement = lazy(() => import('./pages/admin/ProductManagement').then(m => ({ default: m.ProductManagement })));
@@ -473,6 +474,13 @@ function AppContent() {
         <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
         {/* Point of sale. Outside /admin on purpose: the counter is a full-screen
             till, not a page inside the dashboard chrome. */}
+        {/* Phone camera for the POS photo QR. No login on purpose: the token in
+            the URL is the credential and it can only upload photos. */}
+        <Route path="/pos/snap/:token" element={
+          <Suspense fallback={<div className="p-10 text-center text-sm">Loading camera…</div>}>
+            <PhoneSnapPage />
+          </Suspense>
+        } />
         <Route path="/pos" element={
           <RequireAdminOrStaff>
             <Suspense fallback={<div className="p-10 text-center text-sm">Loading counter…</div>}>

@@ -528,3 +528,124 @@ export const expenseService = {
 };
 
 export default posService;
+
+// ─────────────────────────────────────────────────────────────
+//  80 mm receipts (counter sales and online orders)
+// ─────────────────────────────────────────────────────────────
+
+export interface ReceiptLine {
+  name: string;
+  quantity: number;
+  rate: string;
+  amount: string;
+}
+
+export interface ReceiptPayment {
+  label: string;
+  amount: string;
+  reference: string;
+  cash_received?: string;
+  change_given?: string;
+}
+
+export type ReceiptFulfilment =
+  | { kind: 'handed_over'; at: string }
+  | { kind: 'to_be_shipped'; ship_to: string }
+  | { kind: 'shipped'; ship_to: string; courier: string; aggregator: string; awb: string; tracking_url: string }
+  | { kind: 'local_delivery'; ship_to: string; rider: string };
+
+export interface ReceiptData {
+  order_id: string;
+  title: string;
+  channel: 'pos' | 'online';
+  number_label: string;
+  number: string;
+  date: string;
+  cashier: string;
+  counter: string;
+  customer: { name: string; phone: string };
+  lines: ReceiptLine[];
+  item_count: number;
+  quantity_total: number;
+  subtotal: string;
+  adjustments: Array<{ label: string; amount: string }>;
+  total: string;
+  payments: ReceiptPayment[];
+  balance_due: string;
+  fulfilment: ReceiptFulfilment;
+  store: {
+    name: string;
+    tagline: string;
+    address_lines: string[];
+    phone: string;
+    email: string;
+    website: string;
+  };
+  footer: { policy_lines: string[]; thanks_lines: string[] };
+  copy_number: number | null;
+  is_duplicate: boolean;
+}
+
+export const receiptService = {
+  /** What the receipt would say. Logs nothing. */
+  preview: async (orderId: string): Promise<ReceiptData> => {
+    const { data } = await apiClient.get(`/v1/pos/orders/${orderId}/receipt/`);
+    return data;
+  },
+  /** Log a print and get the receipt with its copy number (1 = original). */
+  print: async (orderId: string): Promise<ReceiptData> => {
+    const { data } = await apiClient.post(`/v1/pos/orders/${orderId}/receipt/`);
+    return data;
+  },
+};
+
+// ─────────────────────────────────────────────────────────────
+//  Phone camera handoff (QR on the laptop, camera on the phone)
+// ─────────────────────────────────────────────────────────────
+
+export interface PhotoHandoff {
+  id: string;
+  token: string;
+  expires_at: string;
+  expired: boolean;
+  photos: Array<{ id: string; created_at: string }>;
+  snap_url?: string;
+  /** QR image as a data: URI. */
+  qr?: string;
+}
+
+export const photoHandoffService = {
+  create: async (purpose = 'quick_item'): Promise<PhotoHandoff> => {
+    const { data } = await apiClient.post('/v1/pos/photo-handoff/', {
+      purpose,
+      origin: window.location.origin,
+    });
+    return data;
+  },
+  poll: async (id: string): Promise<PhotoHandoff> => {
+    const { data } = await apiClient.get(`/v1/pos/photo-handoff/${id}/`);
+    return data;
+  },
+  photo: async (id: string, photoId: string): Promise<Blob> => {
+    const { data } = await apiClient.get(`/v1/pos/photo-handoff/${id}/photos/${photoId}/`, {
+      responseType: 'blob',
+    });
+    return data;
+  },
+};
+
+/** Used by the phone. No login — the token in the QR is the only credential. */
+export const snapService = {
+  check: async (token: string): Promise<{ ok: boolean; count: number; max_photos: number }> => {
+    const { data } = await apiClient.get(`/v1/pos/snap/${encodeURIComponent(token)}/`);
+    return data;
+  },
+  upload: async (token: string, image: Blob): Promise<{ ok: boolean; count: number; max_photos: number }> => {
+    const form = new FormData();
+    form.append('image', image, 'photo.jpg');
+    const { data } = await apiClient.post(`/v1/pos/snap/${encodeURIComponent(token)}/`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return data;
+  },
+};

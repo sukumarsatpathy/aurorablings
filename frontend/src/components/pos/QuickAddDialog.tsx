@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { quickItemService, type QuickItem } from '@/services/api/pos';
 
+import { PhoneCameraDialog } from './PhoneCameraDialog';
 import { apiError, shrinkPhoto } from './photo';
 
 interface Props {
@@ -29,14 +30,15 @@ export function QuickAddDialog({ initialName = '', onClose, onSaved }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const [phoneCamera, setPhoneCamera] = useState(false);
 
   useEffect(() => () => {
     if (preview) URL.revokeObjectURL(preview);
   }, [preview]);
 
-  const pick = async (file: File | undefined) => {
+  const pick = async (file: File | Blob | undefined) => {
     if (!file) return;
-    const small = await shrinkPhoto(file);
+    const small = file instanceof File ? await shrinkPhoto(file) : file;
     setPhoto(small);
     setPreview((old) => {
       if (old) URL.revokeObjectURL(old);
@@ -110,14 +112,29 @@ export function QuickAddDialog({ initialName = '', onClose, onSaved }: Props) {
             </span>
           )}
         </button>
-        {preview && (
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+          {preview ? (
+            <button
+              type="button"
+              className="text-xs font-semibold text-muted-foreground underline"
+              onClick={() => fileRef.current?.click()}
+            >
+              Retake photo
+            </button>
+          ) : <span />}
           <button
             type="button"
-            className="mt-1 text-xs font-semibold text-muted-foreground underline"
-            onClick={() => fileRef.current?.click()}
+            className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold"
+            onClick={() => setPhoneCamera(true)}
           >
-            Retake photo
+            Use phone camera (QR)
           </button>
+        </div>
+        {phoneCamera && (
+          <PhoneCameraDialog
+            onClose={() => setPhoneCamera(false)}
+            onPhoto={(blob) => void pick(blob)}
+          />
         )}
 
         <label className="mt-4 block text-xs font-semibold text-muted-foreground">

@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+
+import { printOrderReceipt } from '@/lib/receipt/printReceipt';
 
 import type { PaymentState } from '@/services/api/pos';
 
@@ -12,6 +14,16 @@ interface Props {
   onDone: () => void;
 }
 
+/** Per laptop: print the 80 mm receipt as soon as a sale is paid. On unless turned off. */
+const AUTO_PRINT_KEY = 'aurora_pos_auto_print_receipt';
+const readAutoPrint = () => {
+  try {
+    return localStorage.getItem(AUTO_PRINT_KEY) !== '0';
+  } catch {
+    return true;
+  }
+};
+
 const invoiceUrl = (orderId: string) =>
   `${window.location.origin}/api/v1/orders/${orderId}/invoice/public/`;
 
@@ -22,13 +34,50 @@ const invoiceUrl = (orderId: string) =>
  * is what stops a customer disputing the charge a week later, and what lets a
  * bank statement be matched to a paper slip.
  *
- * WhatsApp is first because it is what Indian customers actually open. Printing
- * goes through the browser dialog and a print stylesheet rather than a native
- * integration — a 58mm roll is nice to have, not something to build for.
+ * The 80 mm thermal receipt prints straight after payment (per-computer
+ * toggle). WhatsApp and the A4 invoice link are still here for customers who
+ * want a copy on their phone.
  */
 export function ReceiptPanel({ orderId, orderNumber, state, customerPhone, onDone }: Props) {
   const [copied, setCopied] = useState(false);
+  const [autoPrint, setAutoPrint] = useState(readAutoPrint);
+  const [printing, setPrinting] = useState(false);
+  const [printed, setPrinted] = useState(0);
+  const [printError, setPrintError] = useState('');
+  const autoPrinted = useRef('');
   const url = invoiceUrl(orderId);
+
+  // A failed print never blocks the sale: it is already paid. Staff can retry,
+  // or reprint later from the admin order page.
+  const print = async () => {
+    if (printing) return;
+    setPrinting(true);
+    setPrintError('');
+    try {
+      await printOrderReceipt(orderId);
+      setPrinted((n) => n + 1);
+    } catch {
+      setPrintError('Could not print. Check the printer and press Print again.');
+    } finally {
+      setPrinting(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!autoPrint || autoPrinted.current === orderId) return;
+    autoPrinted.current = orderId;
+    void print();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderId]);
+
+  const toggleAutoPrint = (on: boolean) => {
+    setAutoPrint(on);
+    try {
+      localStorage.setItem(AUTO_PRINT_KEY, on ? '1' : '0');
+    } catch {
+      /* private mode: the toggle still works for this sale */
+    }
+  };
 
   const whatsapp = () => {
     const text = `Thank you for shopping with Aurora Blings. Your invoice for ${orderNumber}: ${url}`;
@@ -67,6 +116,20 @@ export function ReceiptPanel({ orderId, orderNumber, state, customerPhone, onDon
         </div>
       </dl>
 
+      <button
+        type="button"
+        className="mt-4 w-full rounded-lg border-2 border-primary px-4 py-3 text-sm font-semibold text-primary disabled:opacity-50"
+        onClick={() => void print()}
+        disabled={printing}
+      >
+        {printing ? 'Printing…' : printed > 0 ? 'Print again (duplicate)' : 'Print receipt'}
+      </button>
+      {printError && <p className="mt-2 text-xs font-semibold text-destructive">{printError}</p>}
+      <label className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+        <input type="checkbox" checked={autoPrint} onChange={(e) => toggleAutoPrint(e.target.checked)} />
+        Print automatically after every sale on this computer
+      </label>
+
       <div className="mt-4 grid grid-cols-3 gap-2">
         <button
           type="button"
@@ -80,7 +143,7 @@ export function ReceiptPanel({ orderId, orderNumber, state, customerPhone, onDon
           className="rounded-lg border border-border px-3 py-2 text-xs font-semibold"
           onClick={() => window.open(url, '_blank', 'noreferrer')}
         >
-          Open / print
+          A4 invoice
         </button>
         <button
           type="button"

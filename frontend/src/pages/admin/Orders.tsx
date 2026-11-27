@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { printOrderReceipt } from '@/lib/receipt/printReceipt';
 import { DataTable, StatusBadge } from '@/components/admin/AdminTable';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -584,6 +585,15 @@ export const Orders: React.FC = () => {
     }
   };
 
+  const handlePrintReceipt = async (orderId: string) => {
+    try {
+      const receipt = await printOrderReceipt(orderId, { warnIfNotShipped: true });
+      if (receipt?.is_duplicate) pushToast('success', `Printed duplicate copy (${receipt.copy_number}).`);
+    } catch (error: any) {
+      pushToast('error', error?.response?.data?.detail || 'Could not print the receipt.');
+    }
+  };
+
   const handleAdminInvoiceDownload = async (orderId: string, invoiceUrl?: string) => {
     try {
       await ordersService.downloadInvoice(orderId, invoiceUrl);
@@ -830,6 +840,14 @@ export const Orders: React.FC = () => {
           className="flex items-center gap-2 cursor-pointer text-xs"
         >
           <FileDown size={14} /> Download Invoice
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onClick={() => {
+            void handlePrintReceipt(item.id);
+          }}
+          className="flex items-center gap-2 cursor-pointer text-xs"
+        >
+          <Printer size={14} /> Print Receipt (80 mm)
         </DropdownMenuItem>
         <DropdownMenuItem
           onClick={async () => {
@@ -1571,6 +1589,16 @@ export const Orders: React.FC = () => {
                       }}
                     >
                       <Printer className="mr-1 h-3.5 w-3.5" /> Print Label
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        void handlePrintReceipt(editingOrder.id);
+                      }}
+                    >
+                      <Printer className="mr-1 h-3.5 w-3.5" /> Print Receipt
                     </Button>
                     <Button
                       type="button"

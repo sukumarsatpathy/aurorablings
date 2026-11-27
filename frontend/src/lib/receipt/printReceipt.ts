@@ -1,0 +1,216 @@
+import { receiptService, type ReceiptData } from '@/services/api/pos';
+
+/**
+ * 80 mm thermal receipt (TVS MLP-360, 3-inch roll).
+ *
+ * Printed through the browser into a hidden iframe so the app's own styles never
+ * leak onto the paper. With Chrome started with --kiosk-printing and the
+ * MLP-360 as the default printer, it goes straight to the printer with no
+ * dialog; otherwise the normal print dialog opens.
+ *
+ * Black only — thermal heads dither grey into speckle — and sized for the
+ * 72 mm printable width of an 80 mm roll.
+ */
+
+const esc = (value: unknown): string =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+const row = (left: string, right: string, cls = '') =>
+  `<div class="row ${cls}"><span>${esc(left)}</span><span class="r">${esc(right)}</span></div>`;
+
+function fulfilmentHtml(r: ReceiptData): string {
+  const f = r.fulfilment;
+  switch (f.kind) {
+    case 'handed_over':
+      return `<div class="rule"></div>${row('Handed over at counter:', f.at, 'b')}`;
+    case 'shipped': {
+      const via = f.aggregator ? `${f.courier} (${f.aggregator})` : f.courier;
+      return [
+        '<div class="rule"></div>',
+        f.ship_to ? row('Ship to:', f.ship_to) : '',
+        `<div class="b">Shipped via ${esc(via)}</div>`,
+        row('AWB:', f.awb, 'b'),
+        f.tracking_url ? `<div class="small wrap">Track: ${esc(f.tracking_url)}</div>` : '',
+      ].join('');
+    }
+    case 'local_delivery':
+      return [
+        '<div class="rule"></div>',
+        f.ship_to ? row('Deliver to:', f.ship_to) : '',
+        `<div class="b">Local delivery${f.rider ? ` by ${esc(f.rider)}` : ''}</div>`,
+      ].join('');
+    case 'to_be_shipped':
+    default:
+      return [
+        '<div class="rule"></div>',
+        'ship_to' in f && f.ship_to ? row('Ship to:', f.ship_to) : '',
+        row('Status:', 'To be shipped', 'b'),
+      ].join('');
+  }
+}
+
+function receiptBody(r: ReceiptData): string {
+  const s = r.store;
+  const items = r.lines
+    .map(
+      (l, i) => `<tr>
+        <td class="sl">${i + 1}</td>
+        <td class="item">${esc(l.name)}</td>
+        <td class="num">${l.quantity}</td>
+        <td class="num">${esc(l.rate)}</td>
+        <td class="num">${esc(l.amount)}</td>
+      </tr>`,
+    )
+    .join('');
+
+  const payments = r.payments
+    .map((p) => {
+      let html = row(p.label, p.amount);
+      if (p.reference) html += row('  Ref', p.reference, 'small');
+      if (p.cash_received !== undefined) {
+        html += row('  Cash received / Change', `${p.cash_received} / ${p.change_given ?? '0.00'}`, 'small');
+      }
+      return html;
+    })
+    .join('');
+
+  return `<section class="receipt">
+    ${r.is_duplicate ? `<div class="dup">DUPLICATE COPY${r.copy_number ? ` (${r.copy_number})` : ''}</div>` : ''}
+    <div class="center">
+      <div class="brand">${esc(s.name)}</div>
+      ${s.tagline ? `<div>${esc(s.tagline)}</div>` : ''}
+      ${s.address_lines.map((a) => `<div>${esc(a)}</div>`).join('')}
+      ${s.phone ? `<div>Ph: ${esc(s.phone)}</div>` : ''}
+      <div>${esc([s.email, s.website].filter(Boolean).join(' | '))}</div>
+    </div>
+    <div class="rule2"></div>
+    <div class="center title">${esc(r.title)}</div>
+    <div class="small wrap">${esc(r.number_label)}: ${esc(r.number)}</div>
+    ${row('Date:', r.date)}
+    ${r.cashier || r.counter ? row(r.cashier ? `Cashier: ${r.cashier}` : '', r.counter ? `Counter: ${r.counter}` : '') : ''}
+    ${r.customer.name || r.customer.phone
+      ? `<div class="wrap">Customer: ${esc(r.customer.name)}${r.customer.phone ? ` (${esc(r.customer.phone)})` : ''}</div>`
+      : ''}
+    <div class="rule"></div>
+    <table>
+      <thead><tr><th class="sl">#</th><th class="item">Item</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr></thead>
+      <tbody>${items}</tbody>
+    </table>
+    <div class="rule"></div>
+    <div>Items: ${r.item_count} &nbsp; Qty: ${r.quantity_total}</div>
+    ${row('Subtotal', r.subtotal)}
+    ${r.adjustments.map((a) => row(a.label, a.amount)).join('')}
+    <div class="rule2"></div>
+    ${row('TOTAL', `Rs ${r.total}`, 'total')}
+    <div class="rule2"></div>
+    ${payments}
+    ${r.balance_due ? row('Balance due', r.balance_due, 'b') : ''}
+    ${fulfilmentHtml(r)}
+    <div class="rule"></div>
+    <div class="center">${r.footer.policy_lines.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
+    <div class="center gap">${r.footer.thanks_lines.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
+    <div class="rule2"></div>
+    <div class="feed"></div>
+  </section>`;
+}
+
+const STYLES = `
+  @page { size: 80mm auto; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #fff; color: #000; }
+  body { width: 80mm; font-family: Arial, Helvetica, sans-serif; font-size: 11.5px; line-height: 1.3;
+         -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .receipt { width: 72mm; margin: 0 auto; padding: 2mm 0 0; page-break-after: always; break-after: page; }
+  .receipt:last-child { page-break-after: auto; break-after: auto; }
+  .center { text-align: center; }
+  .brand { font-size: 21px; font-weight: 900; letter-spacing: 1.5px; margin-bottom: 1mm; }
+  .title { font-size: 14px; font-weight: 800; letter-spacing: 2px; margin: 1mm 0; }
+  .row { display: flex; justify-content: space-between; gap: 2mm; }
+  .row .r { text-align: right; white-space: nowrap; }
+  .b { font-weight: 700; }
+  .small { font-size: 10.5px; }
+  .wrap { word-break: break-word; }
+  .total { font-size: 15px; font-weight: 900; }
+  .rule { border-top: 1px dashed #000; margin: 1.5mm 0; }
+  .rule2 { border-top: 2px solid #000; margin: 1.5mm 0; }
+  .gap { margin-top: 2mm; font-weight: 700; }
+  .dup { text-align: center; font-weight: 900; font-size: 13px; border: 2px solid #000; padding: 1mm; margin-bottom: 2mm; }
+  table { width: 100%; border-collapse: collapse; }
+  th { font-weight: 700; text-align: left; border-bottom: 1px dashed #000; padding: 0 0 1mm; }
+  td { vertical-align: top; padding: 0.6mm 0; }
+  .sl { width: 5mm; }
+  .item { word-break: break-word; padding-right: 1mm; }
+  .num { text-align: right; white-space: nowrap; padding-left: 1mm; }
+  th.num { text-align: right; }
+  .feed { height: 10mm; }
+`;
+
+export function receiptHtml(receipts: ReceiptData[]): string {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Receipt</title>
+    <style>${STYLES}</style></head><body>${receipts.map(receiptBody).join('')}</body></html>`;
+}
+
+/** Send one or more receipts to the printer. Resolves once the print call returns. */
+export function printReceipts(receipts: ReceiptData[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const frame = document.createElement('iframe');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
+    document.body.appendChild(frame);
+
+    const cleanup = () => window.setTimeout(() => frame.remove(), 1000);
+    const doc = frame.contentDocument;
+    const win = frame.contentWindow;
+    if (!doc || !win) {
+      frame.remove();
+      reject(new Error('Could not prepare the receipt for printing.'));
+      return;
+    }
+    doc.open();
+    doc.write(receiptHtml(receipts));
+    doc.close();
+
+    // Give layout a moment; print() blocks until the dialog (or kiosk job) is done.
+    window.setTimeout(() => {
+      try {
+        win.focus();
+        win.print();
+        resolve();
+      } catch (err) {
+        reject(err);
+      } finally {
+        cleanup();
+      }
+    }, 200);
+  });
+}
+
+/**
+ * Print one order's receipt: logs the print on the server (which decides
+ * original vs duplicate), then sends it to the printer.
+ *
+ * ``warnIfNotShipped``: for the admin order page. A shipped order's receipt goes
+ * in the parcel with the courier and AWB on it — printing before a courier is
+ * assigned is usually a mistake, so ask first.
+ */
+export async function printOrderReceipt(
+  orderId: string,
+  opts: { warnIfNotShipped?: boolean } = {},
+): Promise<ReceiptData | null> {
+  if (opts.warnIfNotShipped) {
+    const preview = await receiptService.preview(orderId);
+    if (
+      preview.fulfilment.kind === 'to_be_shipped' &&
+      !window.confirm('No courier assigned yet — the receipt will say "To be shipped". Print anyway?')
+    ) {
+      return null;
+    }
+  }
+  const receipt = await receiptService.print(orderId);
+  await printReceipts([receipt]);
+  return receipt;
+}

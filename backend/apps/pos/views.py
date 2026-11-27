@@ -1126,3 +1126,153 @@ class ExpenseVoidView(APIView):
         if expense.shift_id:
             body["expected_cash_now"] = str(services.expected_cash(expense.shift))
         return Response(body)
+
+
+# ─────────────────────────────────────────────────────────────
+#  Receipts (80 mm thermal) — counter sales and online orders
+# ─────────────────────────────────────────────────────────────
+
+class OrderReceiptView(APIView):
+    """
+    GET  /pos/orders/<id>/receipt/ — what the receipt would say (no print logged).
+    POST /pos/orders/<id>/receipt/ — log a print and return the receipt with its
+         copy number. The first print is the original; later ones are duplicates.
+
+    Read-only on the order. Works for any channel, so the admin order page uses
+    it for online orders too.
+    """
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+
+    def _order(self, order_id):
+        return (
+            Order.objects.select_related("pos_terminal", "created_by_staff", "user")
+            .filter(pk=order_id).first()
+        )
+
+    def get(self, request, order_id):
+        from apps.pos import receipts
+
+        order = self._order(order_id)
+        if order is None:
+            return _bad("Order not found.", status.HTTP_404_NOT_FOUND)
+        try:
+            return Response(receipts.build_receipt(order))
+        except receipts.ReceiptError as exc:
+            return _bad(exc)
+
+    def post(self, request, order_id):
+        from apps.pos import receipts
+
+        order = self._order(order_id)
+        if order is None:
+            return _bad("Order not found.", status.HTTP_404_NOT_FOUND)
+        try:
+            receipts.build_receipt(order)  # refuse drafts/cancelled before logging
+            copy_number = receipts.record_print(order, staff=request.user)
+            return Response(receipts.build_receipt(order, copy_number=copy_number))
+        except receipts.ReceiptError as exc:
+            return _bad(exc)
+
+
+# ─────────────────────────────────────────────────────────────
+#  Phone photo handoff (QR on the laptop, camera on the phone)
+# ─────────────────────────────────────────────────────────────
+
+class PhotoHandoffCreateView(APIView):
+    """POST /pos/photo-handoff/ — a fresh upload slot for the QR code."""
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+
+    def post(self, request):
+        from apps.pos import photo_handoff
+
+        from urllib.parse import urlparse
+
+        from apps.pos.collection_service import qr_data_uri
+
+        handoff = photo_handoff.create_handoff(
+            staff=request.user, purpose=str(request.data.get("purpose", "quick_item")),
+        )
+        # The phone opens the same site the laptop is on. The origin comes from
+        # the (staff) laptop; anything that is not a plain http(s) origin is
+        # replaced by the host this request reached.
+        origin = str(request.data.get("origin") or "").rstrip("/")
+        parsed = urlparse(origin)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.path:
+            origin = request.build_absolute_uri("/").rstrip("/")
+        snap_url = f"{origin}/pos/snap/{handoff.token}"
+        data = photo_handoff.describe(handoff)
+        data.update({"snap_url": snap_url, "qr": qr_data_uri(snap_url)})
+        return Response(data, status=status.HTTP_201_CREATED)
+
+
+class PhotoHandoffDetailView(APIView):
+    """GET /pos/photo-handoff/<id>/ — what the laptop polls while the phone shoots."""
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+
+    def get(self, request, handoff_id):
+        from apps.pos import photo_handoff
+        from apps.pos.models import POSPhotoHandoff
+
+        handoff = POSPhotoHandoff.objects.filter(pk=handoff_id).first()
+        if handoff is None:
+            return _bad("Not found.", status.HTTP_404_NOT_FOUND)
+        return Response(photo_handoff.describe(handoff))
+
+
+class PhotoHandoffFileView(APIView):
+    """GET /pos/photo-handoff/<id>/photos/<photo_id>/ — the image bytes, staff only."""
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+
+    def get(self, request, handoff_id, photo_id):
+        import mimetypes
+
+        from django.http import FileResponse
+
+        from apps.pos.models import POSHandoffPhoto
+
+        photo = POSHandoffPhoto.objects.filter(pk=photo_id, handoff_id=handoff_id).first()
+        if photo is None or not photo.image:
+            return _bad("Not found.", status.HTTP_404_NOT_FOUND)
+        content_type = mimetypes.guess_type(photo.image.name)[0] or "image/webp"
+        return FileResponse(photo.image.open("rb"), content_type=content_type)
+
+
+class PhotoSnapView(APIView):
+    """
+    GET  /pos/snap/<token>/ — is this QR still good? (the phone page asks first)
+    POST /pos/snap/<token>/ (multipart: image) — add one photo.
+
+    No login, on purpose: the phone in the shopkeeper's hand is not signed in.
+    The token is the whole credential and it only ever lets you *add* a photo.
+    Authentication is switched off so a stale token on the phone cannot 401.
+    """
+    authentication_classes = []
+    permission_classes = []
+    throttle_scope = "pos_photo_upload"
+
+    def get(self, request, token):
+        from apps.pos import photo_handoff
+
+        try:
+            handoff = photo_handoff.find_open(token)
+        except photo_handoff.HandoffError as exc:
+            return _bad(exc, status.HTTP_410_GONE)
+        return Response({
+            "ok": True,
+            "expires_at": handoff.expires_at,
+            "count": handoff.photos.count(),
+            "max_photos": photo_handoff.MAX_PHOTOS,
+        })
+
+    def post(self, request, token):
+        from apps.pos import photo_handoff
+
+        try:
+            photo_handoff.add_photo(token=token, upload=request.FILES.get("image"))
+            handoff = photo_handoff.find_open(token)
+        except photo_handoff.HandoffError as exc:
+            return _bad(exc)
+        return Response(
+            {"ok": True, "count": handoff.photos.count(), "max_photos": photo_handoff.MAX_PHOTOS},
+            status=status.HTTP_201_CREATED,
+        )

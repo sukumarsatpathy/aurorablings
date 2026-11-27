@@ -222,6 +222,9 @@ REST_FRAMEWORK = {
         # Product-page pincode check. Each new pincode can cost a courier API
         # call, so this is tighter than browsing; answers are cached per pincode.
         'delivery_estimate': '60/hour',
+        # Phone camera upload for the POS (token-only, no login). A slot takes
+        # at most six photos; this only stops a leaked token being hammered.
+        'pos_photo_upload': '120/hour',
     },
 }
 
