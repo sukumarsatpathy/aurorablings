@@ -24,8 +24,9 @@ const readAutoPrint = () => {
   }
 };
 
-const invoiceUrl = (orderId: string) =>
-  `${window.location.origin}/api/v1/orders/${orderId}/invoice/public/`;
+/** The server signs the link; without its token the invoice endpoint returns 404. */
+const invoiceUrl = (signedPath?: string) =>
+  signedPath ? new URL(signedPath, window.location.origin).toString() : '';
 
 /**
  * The receipt.
@@ -45,7 +46,7 @@ export function ReceiptPanel({ orderId, orderNumber, state, customerPhone, onDon
   const [printed, setPrinted] = useState(0);
   const [printError, setPrintError] = useState('');
   const autoPrinted = useRef('');
-  const url = invoiceUrl(orderId);
+  const url = invoiceUrl(state?.invoice_url);
 
   // A failed print never blocks the sale: it is already paid. Staff can retry,
   // or reprint later from the admin order page.
@@ -133,21 +134,24 @@ export function ReceiptPanel({ orderId, orderNumber, state, customerPhone, onDon
       <div className="mt-4 grid grid-cols-3 gap-2">
         <button
           type="button"
-          className="rounded-lg border border-border px-3 py-2 text-xs font-semibold"
+          className="rounded-lg border border-border px-3 py-2 text-xs font-semibold disabled:opacity-50"
+          disabled={!url}
           onClick={whatsapp}
         >
           WhatsApp
         </button>
         <button
           type="button"
-          className="rounded-lg border border-border px-3 py-2 text-xs font-semibold"
+          className="rounded-lg border border-border px-3 py-2 text-xs font-semibold disabled:opacity-50"
+          disabled={!url}
           onClick={() => window.open(url, '_blank', 'noreferrer')}
         >
           A4 invoice
         </button>
         <button
           type="button"
-          className="rounded-lg border border-border px-3 py-2 text-xs font-semibold"
+          className="rounded-lg border border-border px-3 py-2 text-xs font-semibold disabled:opacity-50"
+          disabled={!url}
           onClick={async () => {
             await navigator.clipboard?.writeText(url);
             setCopied(true);

@@ -348,6 +348,16 @@ def cancel_collection(*, transaction_id: str) -> bool:
     return closed
 
 
+def _public_invoice_url(order: Order) -> str:
+    try:
+        from apps.invoices.services.invoice_service import InvoiceService
+
+        return InvoiceService.build_public_invoice_url(order_id=str(order.id))
+    except Exception:  # a broken invoice setting must never stop the till polling
+        logger.warning("pos_invoice_url_failed", order_id=str(order.id), exc_info=True)
+        return ""
+
+
 def payment_state(*, order: Order) -> dict:
     """
     What the counter polls.
@@ -399,6 +409,9 @@ def payment_state(*, order: Order) -> dict:
             {"quick_item_id": str(line.quick_item_id), "quantity": line.quantity}
             for line in order.pos_quick_lines.all()
         ],
+        # Signed link to the A4 invoice PDF. The public invoice endpoint refuses
+        # an unsigned URL, which is what the till used to build for itself.
+        "invoice_url": _public_invoice_url(order),
         "amount_paid": str(tender_service.amount_paid(order)),
         "balance_due": str(tender_service.balance_due(order)),
         # Lets the counter word its prompts for the rail actually in use.

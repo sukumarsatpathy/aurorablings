@@ -195,7 +195,9 @@ export function CatalogueGrid({ onAdd, inCart, onScanCode, onOpenCamera, onQuick
                 <span className="text-sm font-bold tabular-nums">{money(row.price)}</span>
                 <span
                   className={
-                    soldOut
+                    soldOut && taken > 0
+                      ? 'rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary'
+                      : soldOut
                       ? 'rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-semibold text-destructive'
                       : left <= 2
                         ? 'rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-600'
@@ -204,9 +206,13 @@ export function CatalogueGrid({ onAdd, inCart, onScanCode, onOpenCamera, onQuick
                 >
                   {!row.track_inventory
                     ? 'untracked'
-                    : soldOut
-                      ? 'out of stock'
-                      : `${left} in stock`}
+                    : soldOut && taken > 0
+                      ? `all ${taken} in cart`
+                      : soldOut
+                        ? 'out of stock'
+                        : taken > 0
+                          ? `${left} more · ${taken} in cart`
+                          : `${left} in stock`}
                 </span>
               </span>
             </button>

@@ -176,6 +176,8 @@ export interface PosOrder {
 
 export interface PaymentState {
   order_number: string;
+  /** Signed, relative link to the A4 invoice PDF (the unsigned URL is refused). */
+  invoice_url?: string;
   payment_status: string;
   subtotal: string;
   /** Coupon discount. Separate from the manual one — they report differently. */

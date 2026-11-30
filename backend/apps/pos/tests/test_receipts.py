@@ -201,3 +201,21 @@ class MaskPhoneTests(TestCase):
         self.assertEqual(receipts.mask_phone("+91 98765 43321"), "+91 98XXX XX321")
         self.assertEqual(receipts.mask_phone("12345"), "")
         self.assertEqual(receipts.mask_phone(""), "")
+
+
+class InvoiceLinkTests(TestCase):
+    """The till's A4 / WhatsApp / copy-link buttons need a *signed* invoice link."""
+
+    def test_payment_state_carries_a_working_signed_link(self):
+        from apps.pos.collection_service import payment_state
+
+        order = _order(channel=SalesChannel.POS, fulfilment_type=FulfilmentType.CARRY_AWAY)
+        url = payment_state(order=order)["invoice_url"]
+        self.assertIn(f"/orders/{order.id}/invoice/public/?token=", url)
+
+        from apps.invoices.services.invoice_service import InvoiceService
+
+        token = url.split("token=", 1)[1]
+        self.assertTrue(InvoiceService.is_valid_public_download_token(order_id=str(order.id), token=token))
+        # The old unsigned URL is exactly what the server refuses.
+        self.assertEqual(APIClient().get(f"/api/v1/orders/{order.id}/invoice/public/").status_code, 404)
