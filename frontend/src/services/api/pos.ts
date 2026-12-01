@@ -651,3 +651,50 @@ export const snapService = {
     return data;
   },
 };
+
+// ─────────────────────────────────────────────────────────────
+//  Orders list on the counter
+// ─────────────────────────────────────────────────────────────
+
+export interface PosSaleRow {
+  id: string;
+  order_number: string;
+  channel: 'pos' | 'online';
+  status: string;
+  status_label: string;
+  payment_status: string;
+  payment_method: string;
+  fulfilment_type: string;
+  created_at: string;
+  /** Local time, already formatted by the server: "01-12 01:05 PM". */
+  time: string;
+  customer_name: string;
+  customer_phone: string;
+  item_qty: number;
+  grand_total: string;
+  tenders: Array<{ label: string; amount: string }>;
+  terminal: string;
+  cashier: string;
+  print_count: number;
+  printable: boolean;
+  /** Signed, relative link to the A4 invoice PDF. */
+  invoice_url: string;
+}
+
+export interface PosSalesFilters {
+  channel?: 'pos' | 'online' | 'all';
+  /** YYYY-MM-DD, local day. Empty + q = search all days. */
+  date?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export const salesService = {
+  list: async (
+    filters: PosSalesFilters = {},
+  ): Promise<{ count: number; paid_total: string; has_more: boolean; results: PosSaleRow[] }> => {
+    const { data } = await apiClient.get('/v1/pos/sales/', { params: filters });
+    return data;
+  },
+};

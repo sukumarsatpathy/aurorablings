@@ -14,6 +14,7 @@ import { CatalogueGrid } from '@/components/pos/CatalogueGrid';
 import { CameraScanner } from '@/components/pos/CameraScanner';
 import { CloseShiftDialog } from '@/components/pos/CloseShiftDialog';
 import { ExpenseDialog } from '@/components/pos/ExpenseDialog';
+import { PosOrdersDialog } from '@/components/pos/PosOrdersDialog';
 import { QuickAddDialog } from '@/components/pos/QuickAddDialog';
 import { CustomerPanel, type CounterCustomer } from '@/components/pos/CustomerPanel';
 import { ShiftGate } from '@/components/pos/ShiftGate';
@@ -68,6 +69,7 @@ export function PosPage() {
   const [quickAddName, setQuickAddName] = useState<string | null>(null);
   const [catalogueRefresh, setCatalogueRefresh] = useState(0);
   const [expensesOpen, setExpensesOpen] = useState(false);
+  const [ordersOpen, setOrdersOpen] = useState(false);
   // Phones show one panel at a time — products or the cart — with tabs to
   // switch. Stacking both in one fixed-height screen left the product panel
   // with no height once the on-screen keyboard opened, so the search box
@@ -331,6 +333,14 @@ export function PosPage() {
           */}
           <button
             type="button"
+            onClick={() => setOrdersOpen(true)}
+            title="Today's sales — reprint a receipt or open the invoice"
+            className="rounded-md border border-border px-2.5 py-1 text-[11px] font-semibold text-foreground"
+          >
+            Orders
+          </button>
+          <button
+            type="button"
             onClick={() => setExpensesOpen(true)}
             title="Record money spent — cash from the drawer, or UPI"
             className="rounded-md border border-border px-2.5 py-1 text-[11px] font-semibold text-foreground"
@@ -348,6 +358,8 @@ export function PosPage() {
           </button>
         </span>
       </header>
+
+      {ordersOpen && <PosOrdersDialog onClose={() => setOrdersOpen(false)} />}
 
       {expensesOpen && (
         <ExpenseDialog

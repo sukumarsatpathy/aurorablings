@@ -1276,3 +1276,131 @@ class PhotoSnapView(APIView):
             {"ok": True, "count": handoff.photos.count(), "max_photos": photo_handoff.MAX_PHOTOS},
             status=status.HTTP_201_CREATED,
         )
+
+
+# ─────────────────────────────────────────────────────────────
+#  Orders list on the counter — find a sale, reprint, open the invoice
+# ─────────────────────────────────────────────────────────────
+
+class SalesListView(APIView):
+    """
+    GET /pos/sales/?channel=pos|online|all&date=YYYY-MM-DD&q=&limit=&offset=
+
+    Read-only. Defaults to today's counter sales. ``date`` is the local
+    (Asia/Kolkata) day the order was placed; an empty ``date`` with a ``q``
+    searches every day. Drafts are never listed.
+    """
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+
+    def get(self, request):
+        from datetime import datetime, time, timedelta
+
+        from django.db.models import Count, OuterRef, Q, Subquery, Sum
+        from django.utils import timezone
+
+        from apps.orders.models import OrderItem
+        from apps.pos.models import POSReceiptPrint
+
+        from apps.invoices.services.invoice_service import InvoiceService
+        from apps.orders.models import OrderStatus, PaymentStatus
+        from apps.payments.models import TenderStatus
+        from apps.pos.receipts import _tender_label
+
+        params = request.query_params
+        qs = Order.objects.exclude(status=OrderStatus.DRAFT)
+
+        channel = (params.get("channel") or "pos").lower()
+        if channel in ("pos", "online"):
+            qs = qs.filter(channel=channel)
+
+        query = (params.get("q") or "").strip()
+        raw_date = (params.get("date") or "").strip()
+        if raw_date or not query:
+            try:
+                day = datetime.strptime(raw_date, "%Y-%m-%d").date() if raw_date else timezone.localdate()
+            except ValueError:
+                return _bad("Date must be YYYY-MM-DD.")
+            tz = timezone.get_current_timezone()
+            start = timezone.make_aware(datetime.combine(day, time.min), tz)
+            qs = qs.filter(created_at__gte=start, created_at__lt=start + timedelta(days=1))
+        if query:
+            qs = qs.filter(
+                Q(order_number__icontains=query)
+                | Q(contact_name__icontains=query)
+                | Q(contact_phone__icontains=query)
+                | Q(guest_email__icontains=query)
+                | Q(user__email__icontains=query)
+                | Q(user__phone__icontains=query)
+                | Q(user__first_name__icontains=query)
+            )
+
+        paid_states = [PaymentStatus.PAID, PaymentStatus.PARTIALLY_REFUNDED]
+        summary = qs.exclude(status=OrderStatus.CANCELLED).aggregate(
+            count=Count("id"),
+            paid_total=Sum("grand_total", filter=Q(payment_status__in=paid_states)),
+        )
+
+        try:
+            limit = max(1, min(int(params.get("limit", 50)), 200))
+            offset = max(0, int(params.get("offset", 0)))
+        except (TypeError, ValueError):
+            limit, offset = 50, 0
+
+        page = list(
+            qs.select_related("user", "pos_terminal", "created_by_staff")
+            .prefetch_related("tenders")
+            # Subqueries, not joins: summing items and counting prints in one
+            # join would multiply each by the other.
+            .annotate(
+                item_qty=Subquery(
+                    OrderItem.objects.filter(order=OuterRef("pk")).values("order")
+                    .annotate(n=Sum("quantity")).values("n")[:1]
+                ),
+                print_count=Subquery(
+                    POSReceiptPrint.objects.filter(order=OuterRef("pk")).values("order")
+                    .annotate(n=Count("id")).values("n")[:1]
+                ),
+            )
+            .order_by("-created_at")[offset:offset + limit + 1]
+        )
+        has_more = len(page) > limit
+        page = page[:limit]
+
+        rows = []
+        for o in page:
+            user = o.user if o.user_id else None
+            tenders = [
+                {"label": _tender_label(t.method, t.provider).replace("Paid by ", "").replace("Paid ", ""),
+                 "amount": str(t.amount_applied)}
+                for t in o.tenders.all() if t.status == TenderStatus.CAPTURED
+            ]
+            rows.append({
+                "id": str(o.id),
+                "order_number": o.order_number,
+                "channel": o.channel,
+                "status": o.status,
+                "status_label": o.get_status_display(),
+                "payment_status": o.payment_status,
+                "payment_method": o.payment_method,
+                "fulfilment_type": o.fulfilment_type,
+                "created_at": o.created_at,
+                "time": timezone.localtime(o.created_at).strftime("%d-%m %I:%M %p"),
+                "customer_name": (o.contact_name or (user.get_full_name() if user else "")
+                                  or (o.shipping_address or {}).get("full_name", "")),
+                "customer_phone": o.contact_phone or (getattr(user, "phone", "") if user else ""),
+                "item_qty": o.item_qty or 0,
+                "grand_total": str(o.grand_total),
+                "tenders": tenders,
+                "terminal": o.pos_terminal.code if o.pos_terminal_id else "",
+                "cashier": (o.created_by_staff.first_name if o.created_by_staff_id else ""),
+                "print_count": o.print_count or 0,
+                "printable": o.status != OrderStatus.CANCELLED,
+                "invoice_url": InvoiceService.build_public_invoice_url(order_id=str(o.id)),
+            })
+
+        return Response({
+            "count": summary["count"] or 0,
+            "paid_total": str(summary["paid_total"] or 0),
+            "has_more": has_more,
+            "results": rows,
+        })

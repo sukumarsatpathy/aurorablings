@@ -33,6 +33,7 @@ urlpatterns = [
     path("orders/<uuid:order_id>/void/",  views.VoidSaleView.as_view(),          name="void-sale"),
     path("orders/<uuid:order_id>/upi/",   views.UpiCollectionView.as_view(),     name="upi-collection"),
     path("orders/<uuid:order_id>/payment-state/", views.PaymentStateView.as_view(), name="payment-state"),
+    path("sales/",                        views.SalesListView.as_view(),          name="sales"),
     path("orders/<uuid:order_id>/receipt/", views.OrderReceiptView.as_view(),   name="order-receipt"),
     path("photo-handoff/",                views.PhotoHandoffCreateView.as_view(), name="photo-handoff"),
     path("photo-handoff/<uuid:handoff_id>/", views.PhotoHandoffDetailView.as_view(), name="photo-handoff-detail"),
