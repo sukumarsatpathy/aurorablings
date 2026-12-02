@@ -205,12 +205,20 @@ def _create_order_with_quick_items(
     # Same follow-up as place_order. No confirmation email here: a counter sale
     # is created with PaymentMethod.UPI, which place_order treats as an online
     # method and confirms only on payment — this path does the same.
-    try:
-        from apps.invoices.tasks import generate_invoice_task
+    order_id = str(order.id)
 
-        transaction.on_commit(lambda: generate_invoice_task.delay(str(order.id)))
-    except Exception:
-        pass
+    def _queue_invoice():
+        # Runs after the commit, outside the try above — so it needs its own.
+        # A broker or import failure here must never turn a saved sale into an
+        # error on the till (the order exists; the invoice is made on demand).
+        try:
+            from apps.invoices.tasks import generate_invoice_task
+
+            generate_invoice_task.delay(order_id)
+        except Exception:
+            logger.warning("pos_invoice_task_queue_failed", order_id=order_id, exc_info=True)
+
+    transaction.on_commit(_queue_invoice)
     return order
 
 

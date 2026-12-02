@@ -69,6 +69,19 @@ class QuickItemSaleTests(TestCase):
 
     # ── the record ──────────────────────────────────────────
 
+    def test_a_broken_task_queue_does_not_break_a_quick_sale(self):
+        # Production: kombu 5.7 without `packaging` made every .delay() raise
+        # after the sale was saved, so the till showed an error.
+        from unittest import mock
+
+        with mock.patch(
+            "apps.invoices.tasks.generate_invoice_task.delay",
+            side_effect=ModuleNotFoundError("No module named 'packaging'"),
+        ):
+            with self.captureOnCommitCallbacks(execute=True):
+                order = self.sell([{"quick_item_id": str(self.item.id), "quantity": 1}])
+        self.assertEqual(order.status, "placed")
+
     def test_a_quick_item_is_not_a_catalogue_product(self):
         products_before = Product.all_objects.count()
         quick_items.create_quick_item(name="Anklet", price="120", quantity=2, image=photo())
