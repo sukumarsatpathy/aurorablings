@@ -19,73 +19,72 @@ export const ReturnRefundPolicyPage: React.FC = () => {
           </div>
           <h1 className="mt-4 text-4xl md:text-5xl font-bold tracking-tight text-foreground">Return & Refund Policy</h1>
           <p className="mt-3 text-muted-foreground max-w-3xl">
-            Thank you for shopping with Aurora Blings. We strive to provide you with high-quality jewellery and a great shopping experience.
+            Thank you for shopping with Aurora Blings. Please read this policy before placing your order.
           </p>
         </div>
 
         <div className="rounded-3xl border border-border bg-white/85 backdrop-blur-sm p-6 md:p-10 space-y-9">
           <section>
-            <h2 className={sectionTitleClass}>1. Returns</h2>
+            <h2 className={sectionTitleClass}>1. All Sales Are Final</h2>
             <p className={bodyTextClass}>
-              Due to hygiene reasons and the delicate nature of jewellery, returns are not accepted once the product is delivered.
+              All orders, including gift hampers, are prepaid. Cash on delivery is not available.
             </p>
-            <p className={bodyTextClass}>However, we do offer replacements under specific conditions (see below).</p>
-          </section>
-
-          <section>
-            <h2 className={sectionTitleClass}>2. Damaged, Defective, or Incorrect Products</h2>
-            <p className={bodyTextClass}>If you receive:</p>
-            <ul className="mt-3 text-sm md:text-base leading-7 text-muted-foreground list-disc pl-5 space-y-2">
-              <li>A damaged product</li>
-              <li>A defective item</li>
-              <li>A wrong product</li>
-            </ul>
-            <p className={bodyTextClass}>You must notify us within 48 hours of delivery and provide:</p>
-            <ul className="mt-3 text-sm md:text-base leading-7 text-muted-foreground list-disc pl-5 space-y-2">
-              <li>Clear unboxing video (mandatory)</li>
-              <li>Photos of the product</li>
-            </ul>
-            <p className={bodyTextClass}>Requests without an unboxing video may not be eligible.</p>
-          </section>
-
-          <section>
-              <h2 className={sectionTitleClass}>3. Replacement Policy</h2>
-              <p className={bodyTextClass}>Once verified, we will:</p>
-              <ul className="mt-3 text-sm md:text-base leading-7 text-muted-foreground list-disc pl-5 space-y-2">
-                <li>Offer a replacement of the same product (subject to availability), OR</li>
-                <li>Deliver a replacement for damaged or incorrect products within 10 days</li>
-              </ul>
-            </section>
-
-          <section>
-            <h2 className={sectionTitleClass}>4. Refund Policy</h2>
-            <p className={bodyTextClass}>Refunds are not applicable in the following cases:</p>
+            <p className={bodyTextClass}>
+              We do not accept returns and do not give refunds if you don&apos;t like a product after it arrives. This includes,
+              but is not limited to:
+            </p>
             <ul className="mt-3 text-sm md:text-base leading-7 text-muted-foreground list-disc pl-5 space-y-2">
               <li>Change of mind</li>
-              <li>Minor color/finish variations</li>
+              <li>Size or fit</li>
+              <li>Minor colour or finish variations from the photos</li>
               <li>Delays caused by courier partners</li>
             </ul>
-            <p className={bodyTextClass}>Refunds will only be processed if:</p>
-            <ul className="mt-3 text-sm md:text-base leading-7 text-muted-foreground list-disc pl-5 space-y-2">
-              <li>Replacement is not possible</li>
-              <li>The issue is verified by our team</li>
-            </ul>
-            <p className={bodyTextClass}>Refund Details:</p>
-            <ul className="mt-3 text-sm md:text-base leading-7 text-muted-foreground list-disc pl-5 space-y-2">
-              <li>Refunds will be processed and credited within 5-7 business days</li>
-              <li>Refunds will be credited to the original payment method</li>
-              <li>Shipping charges (if any) are non-refundable</li>
-            </ul>
+            <p className={bodyTextClass}>
+              Please check the product images and description carefully before you order. If you&apos;d like a closer look, we
+              can send you a video of each product you order, or arrange a video call so you can see the products live. Just
+              message us on WhatsApp at 7847090866.
+            </p>
           </section>
 
           <section>
-            <h2 className={sectionTitleClass}>5. Cancellation Policy</h2>
-            <p className={bodyTextClass}>Orders can be cancelled within 12 hours of placing the order.</p>
-            <p className={bodyTextClass}>After this period, cancellation requests may not be accepted.</p>
+            <h2 className={sectionTitleClass}>2. Items Damaged During Delivery</h2>
+            <p className={bodyTextClass}>
+              We check every item before it is shipped. If an item reaches you damaged during delivery, notify us within 48
+              hours of delivery and share:
+            </p>
+            <ul className="mt-3 text-sm md:text-base leading-7 text-muted-foreground list-disc pl-5 space-y-2">
+              <li>A clear unboxing video (mandatory)</li>
+              <li>Photos of the damaged item</li>
+            </ul>
+            <p className={bodyTextClass}>
+              The unboxing video must be a single continuous recording, starting from the sealed package. It must not be cut,
+              edited, or created or altered using AI. Videos that do not meet these conditions will not be accepted.
+            </p>
+            <p className={bodyTextClass}>
+              Once we have verified the damage, we will refund an amount decided by the owner of Aurora Blings at the time of
+              the incident, based on the damage. Claims without an unboxing video may not be eligible.
+            </p>
           </section>
 
           <section>
-            <h2 className={sectionTitleClass}>6. Shipping Issues</h2>
+            <h2 className={sectionTitleClass}>3. Cancellations</h2>
+            <p className={bodyTextClass}>Orders cannot be cancelled once they have been placed.</p>
+          </section>
+
+          <section>
+            <h2 className={sectionTitleClass}>4. Orders We Cannot Fulfil</h2>
+            <p className={bodyTextClass}>
+              If we are unable to ship your order (for example, if an item is no longer available), we will cancel it and refund
+              the full amount to your original payment method within 5-7 business days.
+            </p>
+            <p className={bodyTextClass}>
+              If money is debited from your account but no order is created, the payment is automatically reversed by your bank
+              or payment provider.
+            </p>
+          </section>
+
+          <section>
+            <h2 className={sectionTitleClass}>5. Shipping Issues</h2>
             <p className={bodyTextClass}>
               While we work with reliable courier partners, delays may occur due to unforeseen circumstances. Aurora Blings will assist
               customers in resolving delivery-related issues.
@@ -93,7 +92,7 @@ export const ReturnRefundPolicyPage: React.FC = () => {
           </section>
 
           <section>
-            <h2 className={sectionTitleClass}>7. Contact Us</h2>
+            <h2 className={sectionTitleClass}>6. Contact Us</h2>
             <p className="mt-3 text-sm md:text-base leading-7 text-muted-foreground list-disc pl-5 space-y-2">
               Aurora Blings By Bimba Dhar Dash<br/>
               Puri, Odisha, India<br/>

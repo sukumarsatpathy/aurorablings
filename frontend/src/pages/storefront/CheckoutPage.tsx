@@ -1853,7 +1853,7 @@ export const CheckoutPage: React.FC = () => {
               </Button>
 
               <p className="text-[10px] text-center text-muted-foreground leading-relaxed">
-                By completing your purchase you agree to our Terms of Service and Refund Policy.
+                All sales are final: no returns, cancellations or change-of-mind refunds. By completing your purchase you agree to our Terms of Service and Return &amp; Refund Policy.
               </p>
             </Card>
           </div>

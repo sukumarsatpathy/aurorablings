@@ -73,7 +73,7 @@ export const ShippingPolicyPage: React.FC = () => {
             <h2 className={sectionTitleClass}>6. Lost or Damaged Packages</h2>
             <ul className={`${bodyTextClass} list-disc pl-5 space-y-2`}>
               <li>If your order is lost or arrives damaged, contact us within 48 hours of delivery.</li>
-              <li>Provide an unboxing video as proof.</li>
+              <li>Provide an uncut, unedited unboxing video as proof (not created or altered using AI).</li>
               <li>We will investigate and provide a suitable resolution.</li>
             </ul>
           </section>
@@ -81,8 +81,8 @@ export const ShippingPolicyPage: React.FC = () => {
           <section>
             <h2 className={sectionTitleClass}>7. Cancellation &amp; Refunds</h2>
             <ul className="mt-3 text-sm md:text-base leading-7 text-muted-foreground list-disc pl-5 space-y-2">
-              <li>Orders can be cancelled within 12 hours of placing the order.</li>
-              <li>Refunds (if applicable) will be processed within 5-7 business days.</li>
+              <li>Orders cannot be cancelled once they have been placed.</li>
+              <li>We do not accept returns or give refunds for change of mind. If we are unable to ship your order, we will refund the full amount.</li>
               <li>For detailed information, please refer to our Return &amp; Refund Policy.</li>
             </ul>
           </section>

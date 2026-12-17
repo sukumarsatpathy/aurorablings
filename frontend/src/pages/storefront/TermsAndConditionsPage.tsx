@@ -64,7 +64,7 @@ export const TermsAndConditionsPage: React.FC = () => {
           <section>
             <h2 className={sectionTitleClass}>5. Returns & Refunds</h2>
             <p className={bodyTextClass}>
-              Please refer to our{' '}
+              All orders are prepaid and final. We do not accept returns, cancellations or change-of-mind refunds. For items damaged during delivery, please refer to our{' '}
               <Link to="/return-and-refund-policy/" className="text-primary hover:underline">
                 Return & Refund Policy
               </Link>{' '}

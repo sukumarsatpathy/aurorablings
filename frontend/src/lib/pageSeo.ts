@@ -13,7 +13,7 @@ export interface PageSeo {
 const BRAND = 'Aurora Blings';
 
 export const SITE_DESCRIPTION =
-  'Shop hand-picked imitation jewellery from Aurora Blings, Puri — enamel bangles and everyday pieces. Free delivery on orders above ₹799 and easy 7-day returns.';
+  'Shop hand-picked imitation jewellery from Aurora Blings, Puri — enamel bangles and everyday pieces. Free delivery on orders above ₹799, or visit our shop in person.';
 
 const PAGES: Record<string, PageSeo> = {
   '/': {
@@ -38,7 +38,7 @@ const PAGES: Record<string, PageSeo> = {
   '/terms-and-conditions/': { title: `Terms & Conditions | ${BRAND}`, description: `Terms for shopping with ${BRAND}.` },
   '/return-and-refund-policy/': {
     title: `Returns & Refunds | ${BRAND}`,
-    description: 'Easy 7-day returns and exchanges — how to return an Aurora Blings order and when refunds arrive.',
+    description: 'All Aurora Blings orders are prepaid and final: no returns or cancellations. What to do if an item is damaged during delivery.',
   },
   '/privacy-policy/': { title: `Privacy Policy | ${BRAND}`, description: `How ${BRAND} collects and protects your information.` },
   '/shipping-policy/': {

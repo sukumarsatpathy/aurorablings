@@ -1,5 +1,4 @@
 import React, { Suspense, lazy, useRef } from 'react';
-import { Link } from 'react-router-dom';
 import { useScrollReveal } from '@/animations/useScrollReveal';
 import { usePromoBanners } from '@/hooks/usePromoBanners';
 import PromoBannerGrid from '@/components/promo/PromoBannerGrid/PromoBannerGrid';
@@ -120,8 +119,8 @@ export const HomePage: React.FC = () => {
           <div className="rounded-3xl border border-border bg-white/80 backdrop-blur-sm px-6 py-8 text-center">
             <div className="mx-auto mb-4 h-14 w-14 flex items-center justify-center">
               <OptimizedImage
-                src="/assets/img/services/3.png"
-                alt="services-3"
+                src="/assets/img/services/store.png"
+                alt="Aurora Blings shop in Puri"
                 className="h-12 w-12 object-contain"
                 width={48}
                 height={48}
@@ -129,13 +128,17 @@ export const HomePage: React.FC = () => {
                 decoding="async"
               />
             </div>
-            <h4 className="text-3xl font-semibold text-foreground">Simple Return</h4>
+            <h4 className="text-3xl font-semibold text-foreground">Visit Our Store</h4>
             <p className="mt-2 text-base text-muted-foreground">
-              Shop with confidence—easy 7-day returns & exchanges, refer{' '}
-              <Link to="/return-and-refund-policy/" className="text-primary hover:underline font-medium">
-                Return & Refund Policy
-              </Link>
-              .
+              See and try every piece in person at our shop on Old Sadar Thana Road, Puri.{' '}
+              <a
+                href="https://share.google/6uAuC49zFK2B5RRP7"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-primary hover:underline font-medium"
+              >
+                Get directions
+              </a>
             </p>
           </div>
 
