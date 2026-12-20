@@ -1,4 +1,4 @@
-export type FulfilmentChoice = 'carry_away' | 'ship';
+export type FulfilmentChoice = 'carry_away' | 'ship' | 'pickup';
 
 export interface CourierAddress {
   full_name: string;
@@ -34,6 +34,8 @@ interface Props {
   /** Customer details already typed, offered as the recipient in one tap. */
   customerName?: string;
   customerPhone?: string;
+  /** The cart has a photo piece (printed later): it can't be handed over now. */
+  needsPhotos?: boolean;
 }
 
 const field =
@@ -58,6 +60,7 @@ export function FulfilmentPanel({
   onAddressChange,
   customerName,
   customerPhone,
+  needsPhotos,
 }: Props) {
   const update = (patch: Partial<CourierAddress>) => onAddressChange({ ...address, ...patch });
   const canPrefill =
@@ -67,25 +70,29 @@ export function FulfilmentPanel({
   return (
     <div className="border-t border-border bg-card px-4 pt-4">
       <p className={label}>Delivery</p>
-      <div className="mt-2 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Delivery">
+      <div className="mt-2 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Delivery">
         {(
           [
             { id: 'carry_away', title: 'Handed over', hint: 'customer takes it now' },
+            { id: 'pickup', title: 'Collect later', hint: 'pick up from shop' },
             { id: 'ship', title: 'Courier', hint: 'ship to an address' },
           ] as const
         ).map((option) => {
           const selected = value === option.id;
+          const blocked = option.id === 'carry_away' && Boolean(needsPhotos);
           return (
             <button
               key={option.id}
               type="button"
               role="radio"
               aria-checked={selected}
+              disabled={blocked}
+              title={blocked ? 'Photo items are printed later' : undefined}
               onClick={() => onChange(option.id)}
               className={
                 selected
                   ? 'rounded-lg border-2 border-primary bg-primary/5 px-3 py-2.5 text-left text-sm font-semibold'
-                  : 'rounded-lg border border-border px-3 py-2.5 text-left text-sm font-semibold'
+                  : 'rounded-lg border border-border px-3 py-2.5 text-left text-sm font-semibold disabled:opacity-40'
               }
             >
               {option.title}
@@ -94,6 +101,20 @@ export function FulfilmentPanel({
           );
         })}
       </div>
+
+      {needsPhotos && (
+        <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+          This sale has a photo item. It's printed after the customer sends photos — choose Collect later or Courier.
+          The receipt will carry a QR code for the photo upload.
+        </p>
+      )}
+
+      {value === 'pickup' && (
+        <p className="mt-3 rounded-lg bg-muted px-3 py-2 text-[11px] text-muted-foreground">
+          No shipping charge. Needs the customer&apos;s name and 10-digit phone (add them above). Mark it collected in
+          Admin → Orders when they pick it up.
+        </p>
+      )}
 
       {value === 'ship' && (
         <div className="mt-3 space-y-3">

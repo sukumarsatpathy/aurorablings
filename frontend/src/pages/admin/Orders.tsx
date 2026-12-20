@@ -1,3 +1,6 @@
+import { OrderPhotoSection } from '@/components/photos/OrderPhotoSection';
+import { PhotoStatusChip } from '@/components/photos/PhotoRequestPanel';
+import { photoAdminService, type AdminPhotoRequest } from '@/services/api/personalisation';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { printOrderReceipt } from '@/lib/receipt/printReceipt';
 import { DataTable, StatusBadge } from '@/components/admin/AdminTable';
@@ -159,6 +162,8 @@ const defaultForm: OrderFormState = {
 
 export const Orders: React.FC = () => {
   const [orders, setOrders] = useState<AdminOrderListRow[]>([]);
+  const [photoByOrder, setPhotoByOrder] = useState<Record<string, AdminPhotoRequest>>({});
+  const [pickupBusy, setPickupBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -214,7 +219,13 @@ export const Orders: React.FC = () => {
         search: searchTerm.trim() || undefined,
         status: statusFilter || undefined,
       });
-      setOrders(extractRows(response) as AdminOrderListRow[]);
+      const rows = extractRows(response) as AdminOrderListRow[];
+      setOrders(rows);
+      // Photo status badges for the visible orders (one small request).
+      photoAdminService
+        .forOrders(rows.map((r) => r.id))
+        .then((list) => setPhotoByOrder(Object.fromEntries(list.filter((r) => r.order_id).map((r) => [r.order_id as string, r]))))
+        .catch(() => undefined);
     } finally {
       setLoading(false);
     }
@@ -332,6 +343,9 @@ export const Orders: React.FC = () => {
               counter
             </span>
           )}
+          {photoByOrder[item.id] && (
+            <span className="mt-0.5 w-fit"><PhotoStatusChip req={photoByOrder[item.id]} /></span>
+          )}
         </div>
       ),
     },
@@ -369,6 +383,17 @@ export const Orders: React.FC = () => {
         // A carried-away sale has no shipping story to tell. It used to render
         // "Rejected / Unassigned", which reads as a refusal followed by a
         // courier nobody picked — for an order the customer walked out with.
+        if (item.fulfilment_type === 'pickup') {
+          const state = item.delivered_at ? 'Collected' : item.ready_for_pickup_at ? 'Ready to collect' : 'Not ready yet';
+          return (
+            <div className="flex flex-col items-end">
+              <span className="rounded-full bg-[#517b4b]/10 px-2 py-0.5 text-[11px] font-semibold text-[#517b4b]">
+                Store pickup
+              </span>
+              <span className="mt-1 text-[11px] text-muted-foreground">{state}</span>
+            </div>
+          );
+        }
         if (item.fulfilment_type === 'carry_away') {
           return (
             <div className="flex flex-col items-end">
@@ -1374,7 +1399,51 @@ export const Orders: React.FC = () => {
               </div>
             ) : null}
 
-            {editingOrder ? (
+            {editingOrder ? <OrderPhotoSection orderId={editingOrder.id} orderStatus={editingOrder.status} /> : null}
+
+            {editingOrder && editingOrder.fulfilment_type === 'pickup' ? (
+              <div className="md:col-span-2 rounded-xl border border-border bg-white p-3 space-y-2">
+                <p className="text-xs font-bold uppercase text-muted-foreground">Store pickup</p>
+                <p className="text-sm">
+                  {editingOrder.delivered_at
+                    ? `Collected on ${new Date(editingOrder.delivered_at).toLocaleString('en-IN')}`
+                    : editingOrder.ready_for_pickup_at
+                      ? `Ready since ${new Date(editingOrder.ready_for_pickup_at).toLocaleString('en-IN')} — waiting for the customer`
+                      : 'The customer will collect this from the store. No courier is booked.'}
+                </p>
+                {!editingOrder.delivered_at && ['paid', 'processing'].includes(editingOrder.status) && (
+                  <div className="flex flex-wrap gap-2">
+                    {!editingOrder.ready_for_pickup_at && (
+                      <Button type="button" size="sm" disabled={pickupBusy} onClick={async () => {
+                        setPickupBusy(true);
+                        try {
+                          await ordersService.markReadyForPickup(editingOrder.id);
+                          pushToast('success', 'Marked ready. The customer has been emailed.');
+                          await openEdit(editingOrder);
+                          void loadOrders();
+                        } catch (error) {
+                          pushToast('error', (error as { response?: { data?: { message?: string } } })?.response?.data?.message || 'Could not mark ready.');
+                        } finally { setPickupBusy(false); }
+                      }}>Mark ready for pickup</Button>
+                    )}
+                    <Button type="button" size="sm" variant="outline" disabled={pickupBusy} onClick={async () => {
+                      if (!window.confirm('Mark this order as collected? Customer photos for it will be deleted.')) return;
+                      setPickupBusy(true);
+                      try {
+                        await ordersService.markCollected(editingOrder.id);
+                        pushToast('success', 'Marked collected.');
+                        await openEdit(editingOrder);
+                        void loadOrders();
+                      } catch (error) {
+                        pushToast('error', (error as { response?: { data?: { message?: string } } })?.response?.data?.message || 'Could not mark collected.');
+                      } finally { setPickupBusy(false); }
+                    }}>Customer collected it</Button>
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            {editingOrder && editingOrder.fulfilment_type !== 'pickup' ? (
               <div className="md:col-span-2 rounded-xl border border-border bg-white p-3 space-y-3">
                 <div className="rounded-lg border border-border/70 bg-muted/20 p-3 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">

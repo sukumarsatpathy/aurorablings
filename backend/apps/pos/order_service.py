@@ -88,7 +88,7 @@ def quote(
         items=items, coupon_code=(coupon_code or "").strip(),
     )
 
-    if fulfilment_type == FulfilmentType.CARRY_AWAY:
+    if fulfilment_type != FulfilmentType.SHIP:
         shipping = Decimal(str(priced.get("shipping_cost") or 0))
         if shipping:
             total = Decimal(str(priced.get("grand_total") or 0)) - shipping
@@ -130,7 +130,7 @@ def _quote_with_quick_items(
     result = calculate_surcharges(SurchargeContext(subtotal=subtotal, payment_method=PaymentMethod.UPI))
     shipping = result.shipping_total
     grand_total = max(ZERO, result.grand_total)
-    if fulfilment_type == FulfilmentType.CARRY_AWAY and shipping:
+    if fulfilment_type != FulfilmentType.SHIP and shipping:
         grand_total = grand_total - shipping
         shipping = ZERO
 
@@ -296,6 +296,23 @@ def create_pos_order(
     if not items:
         raise POSOrderError("A sale needs at least one item.")
 
+    if fulfilment_type not in (FulfilmentType.CARRY_AWAY, FulfilmentType.SHIP, FulfilmentType.PICKUP):
+        raise POSOrderError("Choose carried away, ship, or collect later.")
+
+    if fulfilment_type == FulfilmentType.PICKUP:
+        if not order_services.store_pickup_enabled():
+            raise POSOrderError("Collect later is switched off in settings.")
+        if not (contact_name or "").strip() or len("".join(c for c in (contact_phone or "") if c.isdigit())) < 10:
+            raise POSOrderError("Collect later needs the customer's name and 10-digit phone number.")
+
+    if fulfilment_type == FulfilmentType.CARRY_AWAY:
+        # Photo pieces are printed after the sale, so nobody can walk out with one.
+        from apps.personalisation import services as personalisation_services
+        if personalisation_services.items_need_photos(items):
+            raise POSOrderError(
+                "This sale has a photo item, which is printed later. Choose Ship or Collect later."
+            )
+
     if fulfilment_type == FulfilmentType.SHIP:
         shipping_address = clean_courier_address(shipping_address)
         # The parcel is addressed to whoever is on the label; if staff didn't
@@ -369,6 +386,17 @@ def create_pos_order(
             # so this is not a rounding error they will forgive.
             #
             # Only shipping is removed. Tax still applies to a counter sale.
+            order.grand_total = (order.grand_total - order.shipping_cost).quantize(Decimal("0.01"))
+            order.shipping_cost = Decimal("0.00")
+            fields += ["shipping_cost", "grand_total"]
+
+    if fulfilment_type == FulfilmentType.PICKUP:
+        # Paid now, collected later: no courier, no shipping charge, and it stays
+        # open (not auto-completed) until staff mark it collected.
+        order.shipping_approval_status = ShippingApprovalStatus.NOT_REQUIRED
+        order.shipping_approval_notes = "Collect later from the store — no shipment required."
+        fields += ["shipping_approval_status", "shipping_approval_notes"]
+        if order.shipping_cost:
             order.grand_total = (order.grand_total - order.shipping_cost).quantize(Decimal("0.01"))
             order.shipping_cost = Decimal("0.00")
             fields += ["shipping_cost", "grand_total"]

@@ -1,0 +1,8 @@
+{% extends "emails/base.html" %}
+{% block email_content %}
+<h2 style="margin:0 0 12px;font-size:22px;color:#517b4b;">Please replace a few photos</h2>
+<p style="margin:0 0 12px;">Hi {{ customer_name }}, a few photos for order <strong>{{ order_number }}</strong> won't print well:</p>
+<ul style="margin:0 0 14px;padding-left:20px;">{% for line in lines %}<li style="margin:2px 0;">{{ line }}</li>{% endfor %}</ul>
+<p style="margin:16px 0 20px;"><a href="{{ upload_url }}" style="display:inline-block;background:#517b4b;color:#ffffff;text-decoration:none;padding:12px 18px;border-radius:8px;font-weight:600;">Replace photos</a></p>
+<p style="margin:0;color:#6b7280;font-size:13px;">Only the highlighted photos need replacing; everything else is kept.</p>
+{% endblock %}

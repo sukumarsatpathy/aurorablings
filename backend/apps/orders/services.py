@@ -62,7 +62,7 @@ from apps.features import services as feature_services
 from apps.accounts import services as account_services
 
 from .models import (
-    FulfilmentType,
+    FulfilmentType, FulfillmentMethod, ShippingApprovalStatus,
     Order, OrderItem, OrderStatusHistory,
     OrderStatus, PaymentStatus, PaymentMethod,
     STATE_TRANSITIONS, CANCELLABLE_STATUSES,
@@ -110,10 +110,28 @@ def checkout_place_order(
     account_data: dict | None = None,
     save_address: bool = True,
     guest_checkout: bool = False,
+    fulfilment_type: str = FulfilmentType.SHIP,
 ) -> tuple[Order, object | None]:
     resolved_user = user
     account_payload = dict(account_data or {})
     shipping_address = _normalise_checkout_address(shipping_address)
+
+    fulfilment_type = str(fulfilment_type or FulfilmentType.SHIP)
+    if fulfilment_type not in (FulfilmentType.SHIP, FulfilmentType.PICKUP):
+        raise ValidationError("Choose shipping or pick up from store.")
+    is_pickup = fulfilment_type == FulfilmentType.PICKUP
+    if is_pickup:
+        if not store_pickup_enabled():
+            raise ValidationError("Pick up from store is not available right now.")
+        # Nothing travels, so no address is needed — but the shop still has to
+        # know who is collecting and how to tell them it's ready.
+        if not str(shipping_address.get("full_name", "") or "").strip():
+            raise ValidationError("Please enter the name of the person collecting the order.")
+        phone_digits = "".join(ch for ch in str(shipping_address.get("phone", "") or "") if ch.isdigit())
+        if len(phone_digits) < 10:
+            raise ValidationError("Please enter a 10-digit phone number so we can tell you when it's ready.")
+        # A pickup has no delivery address; don't overwrite the customer's saved one.
+        save_address = False
     billing_address = _normalise_checkout_address(billing_address or shipping_address)
 
     # An explicit guest checkout: no login, no account, email optional. Only
@@ -128,7 +146,7 @@ def checkout_place_order(
         and guest_access.guest_checkout_enabled()
     )
 
-    if is_guest_checkout:
+    if is_guest_checkout and not is_pickup:
         # The courier still has to find the parcel and ring the customer.
         if not str(shipping_address.get("full_name", "") or "").strip():
             raise ValidationError("Please enter the recipient's name for delivery.")
@@ -183,6 +201,7 @@ def checkout_place_order(
         guest_email=guest_email,
         warehouse_id=warehouse_id,
         changed_by=changed_by or resolved_user,
+        fulfilment_type=fulfilment_type,
     )
 
     if is_guest_checkout and order.contact_wants_account:
@@ -609,6 +628,7 @@ def place_order(
     guest_email: str = "",
     warehouse_id=None,
     changed_by=None,
+    fulfilment_type: str = FulfilmentType.SHIP,
 ) -> Order:
     """
     Convert a validated cart into a placed order.
@@ -695,7 +715,22 @@ def place_order(
 
     billing_address = billing_address or shipping_address
 
+    is_pickup = fulfilment_type == FulfilmentType.PICKUP
+    pickup_fields = {}
+    if is_pickup and shipping_cost:
+        # Collected from the shop: nobody ships it, so nobody pays for shipping.
+        # Same rule as a POS counter sale; tax and fees still apply.
+        grand_total = max(Decimal("0"), grand_total - Decimal(str(shipping_cost)))
+        shipping_cost = Decimal("0")
+    if is_pickup:
+        pickup_fields = {
+            "fulfilment_type": FulfilmentType.PICKUP,
+            "shipping_approval_status": ShippingApprovalStatus.NOT_REQUIRED,
+            "shipping_approval_notes": "Pick up from store — no shipment required.",
+        }
+
     order = Order.objects.create(
+        **pickup_fields,
         user=user,
         guest_email=guest_email,
         status=OrderStatus.DRAFT,
@@ -1301,3 +1336,86 @@ def _apply_transition(
         },
     )
     return order
+
+
+
+# ─────────────────────────────────────────────────────────────
+#  Store pickup
+# ─────────────────────────────────────────────────────────────
+
+STORE_PICKUP_SETTING = "checkout_store_pickup_enabled"
+
+
+def store_pickup_enabled() -> bool:
+    """Admin switch for "Pick up from store" (website checkout and POS)."""
+    from apps.features.services import get_setting
+
+    value = get_setting(STORE_PICKUP_SETTING, default=True)
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes")
+    return bool(value)
+
+
+@transaction.atomic
+def mark_ready_for_pickup(*, order: Order, changed_by=None) -> Order:
+    """Staff: the order is ready at the shop. Tells the customer once."""
+    order = Order.objects.select_for_update().get(pk=order.pk)
+    if order.fulfilment_type != FulfilmentType.PICKUP:
+        raise ValidationError("Only store-pickup orders can be marked ready for pickup.")
+    if order.status not in (OrderStatus.PAID, OrderStatus.PROCESSING):
+        raise ValidationError("Only a paid order that hasn't been collected can be marked ready.")
+    first_time = order.ready_for_pickup_at is None
+    order.ready_for_pickup_at = timezone.now()
+    order.save(update_fields=["ready_for_pickup_at", "updated_at"])
+    if order.status == OrderStatus.PAID:
+        order = _apply_transition(
+            order=order, new_status=OrderStatus.PROCESSING, changed_by=changed_by,
+            notes="Ready for pickup at the store.",
+        )
+    else:
+        OrderStatusHistory.objects.create(
+            order=order, from_status=order.status, to_status=order.status,
+            changed_by=changed_by, notes="Ready for pickup at the store.",
+        )
+    if first_time:
+        transaction.on_commit(lambda: _queue_ready_for_pickup_email(order=order))
+    return order
+
+
+def _queue_ready_for_pickup_email(*, order: Order) -> None:
+    recipient_email, customer_name = _resolve_order_recipient(order)
+    if not recipient_email:
+        return
+    try:
+        from apps.personalisation.tasks import send_branded_email_task
+
+        send_branded_email_task.delay(
+            template_name="emails/order_ready_for_pickup.html",
+            subject="Your Aurora Blings order is ready for pickup",
+            recipient=recipient_email,
+            email_type="order_ready_for_pickup",
+            context={
+                "customer_name": customer_name,
+                "order_number": order.order_number,
+                "order_url": f"/account/orders/{order.id}",
+            },
+        )
+    except Exception:
+        logger.warning("ready_for_pickup_email_failed", order_id=str(order.id), exc_info=True)
+
+
+@transaction.atomic
+def mark_collected(*, order: Order, changed_by=None) -> Order:
+    """Staff: the customer collected a store-pickup order. This is its delivery."""
+    order = Order.objects.select_for_update().get(pk=order.pk)
+    if order.fulfilment_type != FulfilmentType.PICKUP:
+        raise ValidationError("Only store-pickup orders can be marked collected.")
+    if order.status not in (OrderStatus.PAID, OrderStatus.PROCESSING):
+        raise ValidationError("This order can't be marked collected in its current state.")
+    order.delivered_at = timezone.now()
+    order.fulfillment_method = FulfillmentMethod.COUNTER
+    order.save(update_fields=["delivered_at", "fulfillment_method", "updated_at"])
+    return _apply_transition(
+        order=order, new_status=OrderStatus.DELIVERED, changed_by=changed_by,
+        notes="Collected from the store.",
+    )

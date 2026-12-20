@@ -68,6 +68,7 @@ INSTALLED_APPS = [
     'apps.banners',
     'apps.address',
     'apps.privacy',
+    'apps.personalisation',
     'audit',
 ]
 
@@ -147,6 +148,10 @@ STATIC_URL = env("STATIC_URL", default="/static/")
 STATIC_ROOT = Path(env("DJANGO_STATIC_ROOT", default=str(BASE_DIR / "staticfiles")))
 MEDIA_URL = env("MEDIA_URL", default="/media/")
 MEDIA_ROOT = Path(env("DJANGO_MEDIA_ROOT", default=str(BASE_DIR / "media")))
+# Customer photos for personalised products. Deliberately NOT under MEDIA_ROOT:
+# nginx serves /media/ to anyone, and these are people's family pictures. Only
+# Django streams them, to staff or to the holder of that order's upload link.
+PRIVATE_MEDIA_ROOT = Path(env("DJANGO_PRIVATE_MEDIA_ROOT", default=str(BASE_DIR / "private_media")))
 IMAGE_UPLOAD_MAX_BYTES = env.int("IMAGE_UPLOAD_MAX_BYTES", default=5 * 1024 * 1024)
 IMAGE_UPLOAD_ALLOWED_MIME_TYPES = env.list(
     "IMAGE_UPLOAD_ALLOWED_MIME_TYPES",
@@ -225,6 +230,9 @@ REST_FRAMEWORK = {
         # Phone camera upload for the POS (token-only, no login). A slot takes
         # at most six photos; this only stops a leaked token being hammered.
         'pos_photo_upload': '120/hour',
+        # Customer photo-upload link (token-only, no login). A big photo book is
+        # ~40 photos plus replacements; this only stops a leaked link being hammered.
+        'personalisation_upload': '400/hour',
     },
 }
 
@@ -374,6 +382,12 @@ REVIEW_REMINDER_DELAY_DAYS = env.int("REVIEW_REMINDER_DELAY_DAYS", default=4)
 REVIEW_REMINDER_WINDOW_DAYS = env.int("REVIEW_REMINDER_WINDOW_DAYS", default=30)
 
 CELERY_BEAT_SCHEDULE = {
+    # Photo personalisation: delete photos of delivered/cancelled orders the
+    # hooks missed, and send one "please upload" reminder. 09:00 IST.
+    "personalisation-daily-sweep": {
+        "task": "personalisation.daily_sweep",
+        "schedule": crontab(hour=3, minute=30),
+    },
     "retry-pending-notifications": {
         "task":     "notifications.retry_pending",
         "schedule": NOTIFICATION_RETRY_INTERVAL_SECONDS,    # was 300

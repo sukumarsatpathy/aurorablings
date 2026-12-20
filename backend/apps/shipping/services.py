@@ -96,7 +96,9 @@ def approve_order_shipping(
 
     # A counter sale the customer walked out with has no shipment. Approving one
     # would book a courier for goods that left the building days ago.
-    if order.fulfilment_type == FulfilmentType.CARRY_AWAY:
+    if not order.needs_courier:
+        if order.fulfilment_type == FulfilmentType.PICKUP:
+            raise ValidationError("This order is collected from the store; it has no shipment to approve.")
         raise ValidationError(
             "This order was carried away from the counter; it has no shipment to approve."
         )
@@ -217,6 +219,8 @@ def preflight_validate_order(order: Order) -> PreflightResult:
 
     if order.fulfilment_type == FulfilmentType.CARRY_AWAY:
         errors.append("Order was carried away from the counter; no shipment is required.")
+    elif not order.needs_courier:
+        errors.append("Order is collected from the store; no shipment is required.")
 
     if order.shipping_approval_status != ShippingApprovalStatus.APPROVED:
         errors.append("Shipping is not approved for this order.")

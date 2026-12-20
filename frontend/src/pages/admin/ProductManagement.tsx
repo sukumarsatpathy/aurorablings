@@ -1,3 +1,4 @@
+import { PhotoTemplateCard } from '@/components/photos/PhotoTemplateCard';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { DataTable, StatusBadge } from '@/components/admin/AdminTable';
@@ -2420,6 +2421,13 @@ export const ProductManagement: React.FC = () => {
                   </DndContext>
                 )}
               </div>
+
+              <PhotoTemplateCard
+                productId={editingProduct?.id}
+                variations={formData.variations
+                  .filter((v) => v.persisted)
+                  .map((v) => ({ id: v.id, label: Object.values(v.attributes || {}).filter(Boolean).join(' / ') || v.sku }))}
+              />
             </div>
 
             <div className="space-y-6">

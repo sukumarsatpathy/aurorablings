@@ -781,6 +781,16 @@ class CatalogueSearchView(APIView):
 
     def _rows(self, variants):
         request = self.request
+        variants = list(variants)
+        # Photo pieces are printed after the sale; the till won't let them be
+        # "handed over". One query for the whole page of rows.
+        from apps.personalisation.models import ProductPhotoTemplate
+
+        photo_products = set(
+            ProductPhotoTemplate.objects.filter(
+                product_id__in={v.product_id for v in variants if v.product_id}, template__is_active=True,
+            ).values_list("product_id", flat=True)
+        )
         return [
             {
                 "variant_id": str(v.id),
@@ -795,6 +805,7 @@ class CatalogueSearchView(APIView):
                 "track_inventory": v.track_inventory,
                 "low_stock": _available(v) <= v.low_stock_threshold,
                 "image": self._thumbnail(v, request),
+                "needs_photos": v.product_id in photo_products,
             }
             for v in variants
         ]

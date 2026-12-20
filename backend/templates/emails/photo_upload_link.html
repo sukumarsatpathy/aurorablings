@@ -1,0 +1,9 @@
+{% extends "emails/base.html" %}
+{% block email_content %}
+<h2 style="margin:0 0 12px;font-size:22px;color:#517b4b;">Upload your photos</h2>
+<p style="margin:0 0 12px;">Hi {{ customer_name }}, thank you for your order. To make your personalised piece{{ lines|length|pluralize }}, we need your photos:</p>
+<ul style="margin:0 0 14px;padding-left:20px;">{% for line in lines %}<li style="margin:2px 0;">{{ line }}</li>{% endfor %}</ul>
+<p style="margin:16px 0 20px;"><a href="{{ upload_url }}" style="display:inline-block;background:#517b4b;color:#ffffff;text-decoration:none;padding:12px 18px;border-radius:8px;font-weight:600;">Upload photos</a></p>
+<p style="margin:0 0 8px;color:#6b7280;font-size:13px;">You can upload a few now and finish later from the same link. The link works until {{ expires_at }}. Please don't share it — anyone with the link can add photos to your order.</p>
+<p style="margin:0;color:#6b7280;font-size:13px;">Clear, well-lit photos print best. We delete your photos as soon as your order is delivered or collected.</p>
+{% endblock %}

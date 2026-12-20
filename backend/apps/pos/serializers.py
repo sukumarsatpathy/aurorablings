@@ -178,7 +178,7 @@ class POSQuoteSerializer(serializers.Serializer):
     coupon_code = serializers.CharField(required=False, allow_blank=True, max_length=50)
     # A quote has to know how the goods are leaving, because that decides whether
     # shipping is charged. Defaulted, so an existing caller keeps working.
-    fulfilment_type = serializers.ChoiceField(choices=["carry_away", "ship"], default="carry_away")
+    fulfilment_type = serializers.ChoiceField(choices=["carry_away", "ship", "pickup"], default="carry_away")
 
 
 class POSOrderCreateSerializer(OccasionDateValidationMixin, POSQuoteSerializer):

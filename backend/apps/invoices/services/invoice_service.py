@@ -161,7 +161,28 @@ class InvoiceService:
             "tracking_number": order.tracking_number,
             "shipping_carrier": order.shipping_carrier,
             "invoice_download_url": cls.build_invoice_url(order_id=str(order.id)),
+            "fulfilment_label": cls._fulfilment_label(order=order),
+            "photo_info": cls._photo_info(order=order),
         }
+
+    @classmethod
+    def _fulfilment_label(cls, *, order) -> str:
+        kind = getattr(order, "fulfilment_type", "") or ""
+        if kind == "pickup":
+            return "Pick up from store"
+        if kind == "carry_away":
+            return "Handed over at counter"
+        return ""
+
+    @classmethod
+    def _photo_info(cls, *, order):
+        """The photo-items block (ready date/time). None for ordinary orders."""
+        try:
+            from apps.personalisation.services import invoice_photo_info
+
+            return invoice_photo_info(order)
+        except Exception:
+            return None
 
     @classmethod
     def get_or_generate_invoice(cls, *, order, regenerate: bool = False) -> Invoice:

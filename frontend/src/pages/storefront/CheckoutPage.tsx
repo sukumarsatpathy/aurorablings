@@ -244,6 +244,9 @@ export const CheckoutPage: React.FC = () => {
   const [paymentMethod, setPaymentMethod] = useState<CheckoutPaymentMethod>(FALLBACK_PAYMENT_OPTIONS[0].value);
   const [paymentOptions, setPaymentOptions] = useState<PaymentOption[]>(FALLBACK_PAYMENT_OPTIONS);
   const [shippingCharge, setShippingCharge] = useState(0);
+  // "ship" or "pickup" (collect from the Puri store: no address, no shipping).
+  const [deliveryMode, setDeliveryMode] = useState<'ship' | 'pickup'>('ship');
+  const [pickupAllowed, setPickupAllowed] = useState(true);
   const [freeShippingThreshold, setFreeShippingThreshold] = useState(0);
   const [taxAmount, setTaxAmount] = useState(0);
   const [shippingLoading, setShippingLoading] = useState(false);
@@ -517,6 +520,11 @@ export const CheckoutPage: React.FC = () => {
       .then((response: any) => {
         const value = response?.data?.checkout_guest_enabled;
         if (value === false || value === 'false') setGuestCheckoutAllowed(false);
+        const pickup = response?.data?.checkout_store_pickup_enabled;
+        if (pickup === false || pickup === 'false') {
+          setPickupAllowed(false);
+          setDeliveryMode('ship');
+        }
       })
       .catch(() => undefined);
   }, []);
@@ -634,7 +642,8 @@ export const CheckoutPage: React.FC = () => {
         });
         if (cancelled) return;
         const data = response?.data || {};
-        setShippingCharge(Number(data.shipping_total || 0));
+        // Collected from the store: nothing to ship, nothing to charge.
+        setShippingCharge(deliveryMode === 'pickup' ? 0 : Number(data.shipping_total || 0));
         setTaxAmount(Number(data.tax_total || 0));
         setFreeShippingThreshold(Number(data.free_shipping_threshold || 0));
       } catch {
@@ -652,7 +661,7 @@ export const CheckoutPage: React.FC = () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [items, paymentMethod, shippingAddress.country, shippingAddress.state, shippingAddress.pincode]);
+  }, [items, paymentMethod, shippingAddress.country, shippingAddress.state, shippingAddress.pincode, deliveryMode]);
 
   /** Store tokens, merge the guest cart into the account, and reload checkout data. */
   const completeAuth = async (payload: { access?: unknown; refresh?: unknown; user?: unknown }) => {
@@ -817,13 +826,16 @@ export const CheckoutPage: React.FC = () => {
     }
     if (!normalizedPhone) validationErrors['shipping.phone'] = 'Phone number is required.';
     if (normalizedPhone && normalizedPhone.length < 10) validationErrors['shipping.phone'] = 'Enter a valid phone number.';
-    if (!shippingAddress.line1.trim()) validationErrors['shipping.line1'] = 'Address Line 1 is required.';
-    if (!shippingAddress.city.trim()) validationErrors['shipping.city'] = 'City is required.';
-    if (!shippingAddress.state.trim()) validationErrors['shipping.state'] = 'State is required.';
-    if (!normalizedPincode) validationErrors['shipping.pincode'] = 'ZIP / Pincode is required.';
-    if (normalizedPincode && normalizedPincode.length !== 6) validationErrors['shipping.pincode'] = 'Enter a valid 6-digit pincode.';
+    const isPickup = deliveryMode === 'pickup';
+    if (!isPickup) {
+      if (!shippingAddress.line1.trim()) validationErrors['shipping.line1'] = 'Address Line 1 is required.';
+      if (!shippingAddress.city.trim()) validationErrors['shipping.city'] = 'City is required.';
+      if (!shippingAddress.state.trim()) validationErrors['shipping.state'] = 'State is required.';
+      if (!normalizedPincode) validationErrors['shipping.pincode'] = 'ZIP / Pincode is required.';
+      if (normalizedPincode && normalizedPincode.length !== 6) validationErrors['shipping.pincode'] = 'Enter a valid 6-digit pincode.';
+    }
 
-    if (!billingSameAsShipping) {
+    if (!billingSameAsShipping && !isPickup) {
       const billingPhone = String(billingAddress.phone || '').replace(/\D/g, '');
       const billingPincode = String(billingAddress.pincode || '').replace(/\D/g, '');
       if (!billingAddress.full_name.trim()) validationErrors['billing.full_name'] = 'Full Name is required.';
@@ -853,16 +865,20 @@ export const CheckoutPage: React.FC = () => {
         return;
       }
 
+      const pickupContact = { full_name: shippingAddress.full_name.trim(), phone: shippingAddress.phone.trim(), country: 'India' };
       const response = await ordersService.placeOrder({
-        shipping_address: toOrderAddressPayload(shippingAddress),
-        billing_address: toOrderAddressPayload(billingSameAsShipping ? shippingAddress : billingAddress),
+        shipping_address: isPickup ? pickupContact : toOrderAddressPayload(shippingAddress),
+        billing_address: isPickup
+          ? pickupContact
+          : toOrderAddressPayload(billingSameAsShipping ? shippingAddress : billingAddress),
+        fulfilment_type: deliveryMode,
         payment_method: paymentMethod,
         shipping_cost: shippingCharge,
         coupon_code: appliedCouponCode || couponInput.trim(),
         notes: orderNotes.trim(),
         guest_email: normalizedEmail,
         create_account: false,
-        save_address: !isGuest,
+        save_address: !isGuest && !isPickup,
         guest_checkout: isGuest,
       });
 
@@ -1123,7 +1139,7 @@ export const CheckoutPage: React.FC = () => {
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Shipping</span>
                   <span className="font-medium">
-                    {shippingLoading ? 'Calculating...' : shippingCharge === 0 ? 'Free' : formatCurrency(shippingCharge)}
+                    {deliveryMode === 'pickup' ? 'Store pickup (free)' : shippingLoading ? 'Calculating...' : shippingCharge === 0 ? 'Free' : formatCurrency(shippingCharge)}
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -1405,9 +1421,38 @@ export const CheckoutPage: React.FC = () => {
             <section className="space-y-6 rounded-2xl border border-border/70 bg-white p-5 shadow-sm md:p-6">
               <div className="flex items-center gap-3 text-primary">
                 <h2 className="text-xl font-bold flex items-center gap-2">
-                  <Truck size={20} /> Shipping Information
+                  <Truck size={20} /> {deliveryMode === 'pickup' ? 'Pick up details' : 'Shipping Information'}
                 </h2>
               </div>
+
+              {pickupAllowed ? (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Delivery">
+                  {([
+                    { id: 'ship', title: 'Ship to my address', hint: 'Delivered by courier' },
+                    { id: 'pickup', title: 'Pick up from store', hint: 'Free · Old Sadar Thana Rd, Puri' },
+                  ] as const).map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={deliveryMode === option.id}
+                      onClick={() => setDeliveryMode(option.id)}
+                      className={`rounded-xl border px-4 py-3 text-left text-sm ${
+                        deliveryMode === option.id ? 'border-2 border-primary bg-primary/5 font-semibold' : 'border-border'
+                      }`}
+                    >
+                      {option.title}
+                      <span className="block text-xs font-normal text-muted-foreground">{option.hint}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              {deliveryMode === 'pickup' ? (
+                <p className="rounded-xl bg-muted/50 px-4 py-3 text-xs text-muted-foreground">
+                  Collect from Aurora Blings, Beside Gandharbha Matha, Old Sadar Thana Road, Puri 752002.
+                  We'll email you when your order is ready. Bring your order number or the phone number below.
+                </p>
+              ) : null}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="md:col-span-2 space-y-2">
@@ -1455,6 +1500,7 @@ export const CheckoutPage: React.FC = () => {
                   />
                   {fieldErrors['shipping.phone'] ? <p className="text-xs text-red-600">{fieldErrors['shipping.phone']}</p> : null}
                 </div>
+                {deliveryMode === 'ship' ? (<>
                 <div className="md:col-span-2 space-y-2">
                   <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground ml-1">Address Line 1</label>
                   <Input
@@ -1572,10 +1618,11 @@ export const CheckoutPage: React.FC = () => {
                     onChange={(e) => setShippingAddress((prev) => ({ ...prev, country: e.target.value }))}
                   />
                 </div>
+                </>) : null}
               </div>
             </section>
 
-            <section className="space-y-4 rounded-2xl border border-border/70 bg-white p-5 shadow-sm md:p-6">
+            <section className={`space-y-4 rounded-2xl border border-border/70 bg-white p-5 shadow-sm md:p-6 ${deliveryMode === 'pickup' ? 'hidden' : ''}`}>
               <div className="flex items-center justify-between">
                 <h3 className="text-lg font-bold">Billing Address</h3>
                 <label className="inline-flex items-center gap-2 text-sm">
@@ -1758,7 +1805,7 @@ export const CheckoutPage: React.FC = () => {
                 <div className="flex justify-between text-sm">
                   <span className="text-muted-foreground">Shipping (Live)</span>
                   <span className="font-medium">
-                    {shippingLoading ? 'Calculating...' : shippingCharge === 0 ? 'Free' : formatCurrency(shippingCharge)}
+                    {deliveryMode === 'pickup' ? 'Store pickup (free)' : shippingLoading ? 'Calculating...' : shippingCharge === 0 ? 'Free' : formatCurrency(shippingCharge)}
                   </span>
                 </div>
                 <div className="flex justify-between text-sm">

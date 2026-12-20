@@ -16,6 +16,9 @@ export interface AdminOrderListRow {
   fulfilment_type?: string;
   shipping_approval_status?: string;
   fulfillment_method?: string;
+  /** Store pickup: when staff marked it ready to collect. */
+  ready_for_pickup_at?: string | null;
+  delivered_at?: string | null;
   placed_at?: string | null;
   created_at: string;
   invoice_url?: string;
@@ -247,6 +250,8 @@ const ordersService = {
     save_address?: boolean;
     /** Shopper chose "Continue as guest": no login, email optional. */
     guest_checkout?: boolean;
+    /** "ship" (default) or "pickup" (collect from the store). */
+    fulfilment_type?: 'ship' | 'pickup';
     account?: {
       email: string;
       password: string;
@@ -367,6 +372,18 @@ const ordersService = {
 
   transitionOrder: async (id: string, payload: { new_status: string; notes?: string }) => {
     const response = await apiClient.post(`/v1/orders/admin/${id}/transition/`, payload);
+    return response.data;
+  },
+
+  /** Store pickup: tell the customer it's ready (emails them once). */
+  markReadyForPickup: async (id: string) => {
+    const response = await apiClient.post(`/v1/orders/admin/${id}/ready-for-pickup/`);
+    return response.data;
+  },
+
+  /** Store pickup: the customer collected it (counts as delivered). */
+  markCollected: async (id: string) => {
+    const response = await apiClient.post(`/v1/orders/admin/${id}/collected/`);
     return response.data;
   },
 

@@ -66,7 +66,10 @@ log "Validating inputs"
 log "Preparing directories"
 mkdir -p "${RELEASES_DIR}"
 mkdir -p "${SHARED_DIR}/media" "${SHARED_DIR}/static" "${SHARED_DIR}/logs" \
-         "${SHARED_DIR}/logs/nginx" "${SHARED_DIR}/run" "${SHARED_DIR}/tmp"
+         "${SHARED_DIR}/logs/nginx" "${SHARED_DIR}/run" "${SHARED_DIR}/tmp" \
+         "${SHARED_DIR}/private_media"
+# Customer photos (personalised orders): never served by nginx, owner-only.
+chmod 700 "${SHARED_DIR}/private_media"
 mkdir -p "${RELEASE_DIR}"
 
 # ── Step 3: Extract artifact ──────────────────────────────────────────────────
@@ -152,8 +155,9 @@ if [[ -n "${BACKEND_IMAGE}" ]]; then
 fi
 if [[ -n "${APP_UID}" && -n "${APP_GID}" ]]; then
   chown -R "${APP_UID}:${APP_GID}" \
-    "${SHARED_DIR}/logs" "${SHARED_DIR}/media" "${SHARED_DIR}/static" || true
-  echo "  shared logs/media/static owned by ${APP_UID}:${APP_GID} (django in ${BACKEND_IMAGE})"
+    "${SHARED_DIR}/logs" "${SHARED_DIR}/media" "${SHARED_DIR}/static" \
+    "${SHARED_DIR}/private_media" || true
+  echo "  shared logs/media/static/private_media owned by ${APP_UID}:${APP_GID} (django in ${BACKEND_IMAGE})"
 else
   echo "  WARNING: could not resolve the image's django uid; leaving ownership unchanged."
   echo "           If the backend dies with 'Permission denied: /app/logs/app.log', this is why."

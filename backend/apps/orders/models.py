@@ -104,6 +104,9 @@ class FulfilmentType(models.TextChoices):
     """
     SHIP       = "ship",       _("Ship to customer")
     CARRY_AWAY = "carry_away", _("Carried away from counter")
+    # Paid now, collected from the shop later (website "Pick up from store" and
+    # the POS "Collect later"). Never booked with a courier — see needs_courier.
+    PICKUP     = "pickup",     _("Pick up from store")
 
 
 class ShippingApprovalStatus(models.TextChoices):
@@ -313,6 +316,9 @@ class Order(models.Model):
     paid_at      = models.DateTimeField(null=True, blank=True)
     shipped_at   = models.DateTimeField(null=True, blank=True)
     delivered_at = models.DateTimeField(null=True, blank=True)
+    # Store pickup: when staff marked it ready to collect (customer notified).
+    # Collection itself is delivered_at.
+    ready_for_pickup_at = models.DateTimeField(null=True, blank=True)
     cancelled_at = models.DateTimeField(null=True, blank=True)
     created_at   = models.DateTimeField(auto_now_add=True)
     updated_at   = models.DateTimeField(auto_now=True)
@@ -339,8 +345,30 @@ class Order(models.Model):
             if not Order.objects.filter(order_number=candidate).exists():
                 return candidate
 
+    @property
+    def needs_courier(self) -> bool:
+        """
+        Only an order to be shipped may ever reach a courier. Counter sales and
+        store pickups are handed over in the shop. Every shipping guard asks
+        this rather than comparing against one non-shipping type, so a new
+        non-shipping type can't slip through to NimbusPost.
+        """
+        return self.fulfilment_type == FulfilmentType.SHIP
+
+    @property
+    def is_store_pickup(self) -> bool:
+        return self.fulfilment_type == FulfilmentType.PICKUP
+
     def can_transition_to(self, new_status: str) -> bool:
         allowed = set(STATE_TRANSITIONS.get(self.status, set()))
+
+        # A store-pickup order never ships, so it can't go PROCESSING → SHIPPED
+        # → DELIVERED. Being collected at the counter is its delivery.
+        if (
+            self.fulfilment_type == FulfilmentType.PICKUP
+            and self.status in (OrderStatus.PAID, OrderStatus.PROCESSING)
+        ):
+            allowed.add(OrderStatus.DELIVERED)
 
         # A carried-away sale is finished the moment it is paid: the goods
         # changed hands across the counter. The shared map routes every order

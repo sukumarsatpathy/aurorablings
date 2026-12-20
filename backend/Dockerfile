@@ -89,8 +89,8 @@ RUN addgroup --system django && \
     adduser --system --group django
 
 # Create directory structure
-RUN mkdir -p /app/staticfiles /app/media /app/logs && \
-    chown -R django:django /app/staticfiles /app/media /app/logs
+RUN mkdir -p /app/staticfiles /app/media /app/logs /app/private_media && \
+    chown -R django:django /app/staticfiles /app/media /app/logs /app/private_media
 
 # Copy project files
 COPY --chown=django:django . /app/

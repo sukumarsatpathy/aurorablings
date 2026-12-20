@@ -179,6 +179,14 @@ def _fulfilment(order: Order) -> dict:
     if order.fulfilment_type == FulfilmentType.CARRY_AWAY:
         return {"kind": "handed_over", "at": _when(order.paid_at or order.placed_at or order.created_at)}
 
+    if order.fulfilment_type == FulfilmentType.PICKUP:
+        # Collected from the shop later. Never "handed over" until it actually is.
+        if order.delivered_at:
+            return {"kind": "collected", "at": _when(order.delivered_at)}
+        if order.ready_for_pickup_at:
+            return {"kind": "pickup_ready", "at": _when(order.ready_for_pickup_at)}
+        return {"kind": "pickup"}
+
     ship = order.shipping_address or {}
     ship_to = ", ".join(p for p in [ship.get("city", ""), ship.get("state", "")] if p)
     pin = ship.get("pincode") or ship.get("postal_code") or ""
@@ -211,6 +219,28 @@ def _fulfilment(order: Order) -> dict:
             "tracking_url": getattr(shipment, "tracking_url", "") or "",
         }
     return {"kind": "to_be_shipped", "ship_to": ship_to}
+
+
+def _photos(order: Order) -> dict | None:
+    """Photo items: QR to the upload page and the ready date/time (None otherwise)."""
+    try:
+        from apps.personalisation.services import receipt_photo_info
+
+        info = receipt_photo_info(order)
+    except Exception:
+        return None
+    if not info:
+        return None
+    return {
+        "url": info["url"],
+        "qr": info["qr"],
+        "photos_needed": info["photos_needed"],
+        "submitted": info["submitted"],
+        "ready_label": info["ready_label"],
+        "ready_by": _when(info["ready_by"]) if info["ready_by"] else "",
+        "production_days": info["production_days"],
+        "link_valid_until": timezone.localtime(info["expires_at"]).strftime("%d-%m-%Y"),
+    }
 
 
 # ─────────────────────────────────────────────────────────────
@@ -278,6 +308,7 @@ def build_receipt(order: Order, *, copy_number: int | None = None) -> dict:
         "payments": _payments(order),
         "balance_due": _money(balance) if balance > ZERO else "",
         "fulfilment": _fulfilment(order),
+        "photos": _photos(order),
         "store": _store(),
         "footer": DEFAULT_FOOTER,
         "copy_number": copy_number,

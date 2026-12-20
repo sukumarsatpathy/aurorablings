@@ -1,3 +1,4 @@
+import { PhotoUploadCallout, type OrderPhotoUpload } from '@/components/photos/PhotoUploadCallout';
 import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
@@ -139,6 +140,7 @@ export const OrderThankYouPage: React.FC = () => {
   return (
     <div className="pt-32 pb-24">
       <div className="container mx-auto px-4 max-w-5xl space-y-6">
+        <PhotoUploadCallout upload={(order as { photo_upload?: OrderPhotoUpload | null }).photo_upload} />
         <Card className="p-8 rounded-3xl border bg-white/90">
           <div className="flex items-start gap-4">
             <CheckCircle2 className="text-emerald-600 mt-1" size={34} />

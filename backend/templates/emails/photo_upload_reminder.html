@@ -1,0 +1,8 @@
+{% extends "emails/base.html" %}
+{% block email_content %}
+<h2 style="margin:0 0 12px;font-size:22px;color:#517b4b;">We're waiting for your photos</h2>
+<p style="margin:0 0 12px;">Hi {{ customer_name }}, we can start making your order as soon as your photos are in.</p>
+{% if lines %}<ul style="margin:0 0 14px;padding-left:20px;">{% for line in lines %}<li style="margin:2px 0;">{{ line }}</li>{% endfor %}</ul>{% endif %}
+<p style="margin:16px 0 20px;"><a href="{{ upload_url }}" style="display:inline-block;background:#517b4b;color:#ffffff;text-decoration:none;padding:12px 18px;border-radius:8px;font-weight:600;">Finish uploading</a></p>
+<p style="margin:0;color:#6b7280;font-size:13px;">The link works until {{ expires_at }}.</p>
+{% endblock %}

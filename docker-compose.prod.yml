@@ -71,6 +71,9 @@ services:
     volumes:
       - /srv/aurora/shared/static:/app/staticfiles
       - /srv/aurora/shared/media:/app/media
+      # Customer photos for personalised orders. NOT served by nginx; only
+      # Django streams them (staff, or the order's own upload link).
+      - /srv/aurora/shared/private_media:/app/private_media
       - /srv/aurora/shared/logs:/app/logs
     env_file:
       - .env
@@ -179,6 +182,7 @@ services:
     # CELERY_BEAT_MAX_LOOP_INTERVAL in config/settings/base.py instead.
     volumes:
       - /srv/aurora/shared/media:/app/media
+      - /srv/aurora/shared/private_media:/app/private_media
       - /srv/aurora/shared/logs:/app/logs
     env_file:
       - .env

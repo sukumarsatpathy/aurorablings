@@ -100,6 +100,7 @@
         <tr><td>Payment Method</td><td>{{ payment_method }}</td></tr>
         <tr><td>Payment Status</td><td><span class="badge {% if payment_status|lower == 'paid' %}badge-paid{% else %}badge-pending{% endif %}">{{ payment_status }}</span></td></tr>
         <tr><td>Order Status</td><td><span class="badge {% if order_status|lower == 'delivered' or order_status|lower == 'completed' or order_status|lower == 'confirmed' %}badge-paid{% else %}badge-pending{% endif %}">{{ order_status }}</span></td></tr>
+        {% if fulfilment_label %}<tr><td>Delivery</td><td>{{ fulfilment_label }}</td></tr>{% endif %}
       </table>
     </div>
   </div>
@@ -128,6 +129,19 @@
       {% endfor %}
     </tbody>
   </table>
+
+  {% if photo_info %}
+  <!-- PHOTO ITEMS -->
+  <div style="border:1px solid #e5e7eb;border-left:4px solid {{ brand_color|default:"#517b4b" }};border-radius:6px;padding:10px 14px;margin-bottom:20px;font-size:12px;color:#374151;">
+    <div style="font-weight:700;margin-bottom:4px;">Photo items</div>
+    {% for line in photo_info.lines %}<div>{{ line }}</div>{% endfor %}
+    <div style="margin-top:6px;font-weight:700;">
+      {% if photo_info.ready_by %}{{ photo_info.ready_label }}: {{ photo_info.ready_by|date:"D, j M Y, g:i A" }}
+      {% else %}Ready {{ photo_info.production_days }} day{{ photo_info.production_days|pluralize }} after your photos are received{% endif %}
+    </div>
+    {% if not photo_info.ready_by and photo_info.link_hint %}<div style="color:#6b7280;margin-top:2px;">{{ photo_info.link_hint }}</div>{% endif %}
+  </div>
+  {% endif %}
 
   <!-- TOTALS -->
   <div class="totals-wrapper">

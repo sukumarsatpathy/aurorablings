@@ -156,6 +156,8 @@ export interface CatalogueRow {
   image: string | null;
   /** Set when this row is a quick item (no barcode); variant_id is then a cart key only. */
   quick_item_id?: string;
+  /** A personalised photo piece: printed after the sale, so it can't be handed over. */
+  needs_photos?: boolean;
 }
 
 /** One sale line: a catalogue variant or a quick item, never a price. */
@@ -197,7 +199,7 @@ export interface PaymentState {
   amount_paid: string;
   balance_due: string;
   /** Handed over at the counter, or sent by courier. */
-  fulfilment_type?: 'carry_away' | 'ship';
+  fulfilment_type?: 'carry_away' | 'ship' | 'pickup';
   shipping_address?: Record<string, unknown>;
   /** Which rail the counter is using for UPI. 'paytm' = staff confirm with the UPI reference. */
   upi_provider?: 'paytm' | 'razorpay';
@@ -385,7 +387,7 @@ const posService = {
     anniversary_date?: string | null;
     /** Whether a NEW account may be created. An existing one is linked regardless. */
     create_account?: boolean;
-    fulfilment_type?: 'carry_away' | 'ship';
+    fulfilment_type?: 'carry_away' | 'ship' | 'pickup';
     shipping_address?: Record<string, unknown>;
   }): Promise<PosOrder> => {
     const { data } = await apiClient.post('/v1/pos/orders/', payload);
@@ -554,7 +556,23 @@ export type ReceiptFulfilment =
   | { kind: 'handed_over'; at: string }
   | { kind: 'to_be_shipped'; ship_to: string }
   | { kind: 'shipped'; ship_to: string; courier: string; aggregator: string; awb: string; tracking_url: string }
-  | { kind: 'local_delivery'; ship_to: string; rider: string };
+  | { kind: 'local_delivery'; ship_to: string; rider: string }
+  | { kind: 'pickup' }
+  | { kind: 'pickup_ready'; at: string }
+  | { kind: 'collected'; at: string };
+
+/** Photo pieces on the order: where to upload, and when it will be ready. */
+export interface ReceiptPhotos {
+  url: string;
+  /** data: URI of the QR code (SVG). */
+  qr: string;
+  photos_needed: number;
+  submitted: boolean;
+  ready_label: string;
+  ready_by: string;
+  production_days: number;
+  link_valid_until: string;
+}
 
 export interface ReceiptData {
   order_id: string;
@@ -575,6 +593,7 @@ export interface ReceiptData {
   payments: ReceiptPayment[];
   balance_due: string;
   fulfilment: ReceiptFulfilment;
+  photos?: ReceiptPhotos | null;
   store: {
     name: string;
     tagline: string;

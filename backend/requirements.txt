@@ -13,6 +13,8 @@ Pillow>=11.3.0
 # Renders a payment link as a scannable code when Razorpay's QR API is
 # unavailable on the account. Pure Python; uses Pillow above for the PNG.
 qrcode>=8.0
+# iPhone photos (HEIC) uploaded for photo keychains/books are converted to JPEG.
+pillow-heif>=0.18
 
 # Authentication
 djangorestframework-simplejwt>=5.3.0

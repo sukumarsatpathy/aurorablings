@@ -174,6 +174,7 @@ class PlaceOrderView(APIView):
             account_data=data.get("account") or {},
             save_address=data.get("save_address", True),
             guest_checkout=data.get("guest_checkout", False),
+            fulfilment_type=data.get("fulfilment_type", "ship"),
         )
         response_data = OrderDetailSerializer(order, context={"request": request}).data
         if not order.user_id:
@@ -510,6 +511,28 @@ class MarkDeliveredView(APIView):
             raise NotFoundError("Order not found.")
         order = services.mark_delivered(order=order, changed_by=request.user)
         return success_response(data=OrderDetailSerializer(order, context={"request": request}).data, message="Order marked as delivered.")
+
+
+class MarkReadyForPickupView(APIView):
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+
+    def post(self, request, order_id):
+        order = selectors.get_order_by_id(order_id)
+        if not order:
+            raise NotFoundError("Order not found.")
+        order = services.mark_ready_for_pickup(order=order, changed_by=request.user)
+        return success_response(data=OrderDetailSerializer(order, context={"request": request}).data, message="Marked ready for pickup.")
+
+
+class MarkCollectedView(APIView):
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+
+    def post(self, request, order_id):
+        order = selectors.get_order_by_id(order_id)
+        if not order:
+            raise NotFoundError("Order not found.")
+        order = services.mark_collected(order=order, changed_by=request.user)
+        return success_response(data=OrderDetailSerializer(order, context={"request": request}).data, message="Marked collected.")
 
 
 class MarkCompletedView(APIView):

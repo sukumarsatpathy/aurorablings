@@ -137,6 +137,7 @@ class OrderListSerializer(serializers.ModelSerializer):
             # split for free once this is on the wire.
             "channel", "fulfilment_type",
             "shipping_approval_status", "fulfillment_method",
+            "ready_for_pickup_at", "delivered_at",
             "placed_at", "created_at", "invoice_url",
         ]
         read_only_fields = fields
@@ -188,12 +189,14 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     customer_phone = serializers.SerializerMethodField()
     shipment = serializers.SerializerMethodField()
     invoice_url = serializers.SerializerMethodField()
+    photo_upload = serializers.SerializerMethodField()
 
     class Meta:
         model  = Order
         fields = [
             "id", "order_number",
             "status", "payment_status", "payment_method", "payment_reference",
+            "photo_upload",
             "shipping_approval_status", "fulfillment_method",
             "shipping_approved_at", "shipping_approval_notes",
             "customer_id", "customer_name", "customer_email", "customer_phone", "guest_email",
@@ -208,6 +211,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             "notes",
             "item_count", "items", "status_history",
             "placed_at", "paid_at", "shipped_at", "delivered_at",
+            "ready_for_pickup_at",
             "cancelled_at", "created_at", "updated_at",
         ]
         read_only_fields = fields
@@ -284,6 +288,24 @@ class OrderDetailSerializer(serializers.ModelSerializer):
 
         return InvoiceService.build_invoice_url(order_id=str(obj.id))
 
+    def get_photo_upload(self, obj):
+        """The private photo-upload link for orders with personalised pieces (owner/staff only)."""
+        try:
+            from apps.personalisation.models import PhotoRequest, RequestStatus
+            from apps.personalisation.services import ready_label, upload_url
+        except Exception:
+            return None
+        req = PhotoRequest.objects.filter(order=obj).first()
+        if req is None or req.photos_deleted_at or req.status == RequestStatus.REVOKED:
+            return None
+        return {
+            "url": upload_url(req),
+            "status": req.status,
+            "submitted": req.submitted_at is not None,
+            "ready_by": req.ready_by,
+            "ready_label": ready_label(obj),
+        }
+
 
 # ── Write serializers ─────────────────────────────────────────
 
@@ -305,6 +327,8 @@ class PlaceOrderSerializer(serializers.Serializer):
     create_account   = serializers.BooleanField(required=False, default=False)
     account          = serializers.DictField(required=False, default=dict)
     save_address     = serializers.BooleanField(required=False, default=True)
+    # "ship" (default, unchanged behaviour) or "pickup" (collect from the store).
+    fulfilment_type  = serializers.ChoiceField(choices=["ship", "pickup"], required=False, default="ship")
 
     def validate(self, attrs):
         attrs = super().validate(attrs)

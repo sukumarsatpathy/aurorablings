@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { printOrderReceipt } from '@/lib/receipt/printReceipt';
+import { receiptService, type ReceiptPhotos } from '@/services/api/pos';
 
 import type { PaymentState } from '@/services/api/pos';
 
@@ -47,6 +48,25 @@ export function ReceiptPanel({ orderId, orderNumber, state, customerPhone, onDon
   const [printError, setPrintError] = useState('');
   const autoPrinted = useRef('');
   const url = invoiceUrl(state?.invoice_url);
+  const [photos, setPhotos] = useState<ReceiptPhotos | null>(null);
+
+  // Photo pieces: show the upload QR on screen too, so the customer can scan
+  // it at the counter. The link is created as the sale is paid, so look twice.
+  useEffect(() => {
+    let cancelled = false;
+    const look = (attempt: number) => {
+      receiptService
+        .preview(orderId)
+        .then((r) => {
+          if (cancelled) return;
+          if (r.photos) setPhotos(r.photos);
+          else if (attempt < 2) window.setTimeout(() => look(attempt + 1), 1500);
+        })
+        .catch(() => undefined);
+    };
+    look(0);
+    return () => { cancelled = true; };
+  }, [orderId]);
 
   // A failed print never blocks the sale: it is already paid. Staff can retry,
   // or reprint later from the admin order page.
@@ -116,6 +136,26 @@ export function ReceiptPanel({ orderId, orderNumber, state, customerPhone, onDon
           <dd className="tabular-nums">{money(state?.grand_total ?? '0')}</dd>
         </div>
       </dl>
+
+      {photos && !photos.submitted && (
+        <div className="mt-4 rounded-lg border-2 border-primary/40 bg-primary/5 p-3 text-center">
+          <p className="text-sm font-semibold">Customer photos needed ({photos.photos_needed || '…'})</p>
+          {photos.qr && <img src={photos.qr} alt="Photo upload QR" className="mx-auto mt-2 h-40 w-40" />}
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Customer scans this to upload. It's also printed on the receipt.
+          </p>
+          {customerPhone && (
+            <a
+              href={`https://wa.me/91${customerPhone}?text=${encodeURIComponent(`Please upload the photos for your Aurora Blings order here: ${photos.url}`)}`}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-2 inline-block rounded-lg bg-[#25D366] px-3 py-1.5 text-xs font-semibold text-white"
+            >
+              Send link on WhatsApp
+            </a>
+          )}
+        </div>
+      )}
 
       <button
         type="button"

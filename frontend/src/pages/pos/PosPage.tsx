@@ -44,6 +44,8 @@ export function PosPage() {
   const { terminals, terminalId, chooseTerminal, shift, loading, error, refresh, openShift } =
     usePosShift();
   const cart = usePosCart();
+  // A photo piece is printed after the sale: it can't be handed over at the counter.
+  const cartNeedsPhotos = cart.entries.some((e) => Boolean(e.row.needs_photos));
   // Same source as the storefront navbar: Settings → Branding → Brand Logo URL.
   // The name was hard-coded here, so renaming the shop or changing the logo left
   // the till showing the old one.
@@ -57,6 +59,10 @@ export function PosPage() {
   const [closingShift, setClosingShift] = useState(false);
   // Handed over at the counter (default) or sent by courier to an address.
   const [fulfilment, setFulfilment] = useState<FulfilmentChoice>('carry_away');
+  useEffect(() => {
+    // Adding a photo piece moves the sale off "Handed over" by itself.
+    if (cartNeedsPhotos && fulfilment === 'carry_away') setFulfilment('pickup');
+  }, [cartNeedsPhotos, fulfilment]);
   const [courierAddress, setCourierAddress] = useState<CourierAddress>(EMPTY_ADDRESS);
   const resetDelivery = () => {
     setFulfilment('carry_away');
@@ -121,6 +127,8 @@ export function PosPage() {
               state: a.state || '',
               pincode: a.pincode || a.postal_code || '',
             });
+          } else if (state.fulfilment_type === 'pickup') {
+            setFulfilment('pickup');
           }
           // Who the sale is for comes back too. A resumed order that shows no
           // name reads as a different sale to the person holding the tablet.
@@ -226,6 +234,14 @@ export function PosPage() {
 
   const createSale = async () => {
     if (!shift) return;
+    if (fulfilment === 'carry_away' && cartNeedsPhotos) {
+      setOrderError('This sale has a photo item, which is printed later. Choose Collect later or Courier.');
+      return;
+    }
+    if (fulfilment === 'pickup' && (!customer?.name || (customer?.phone || '').replace(/\D/g, '').length < 10)) {
+      setOrderError("Collect later needs the customer's name and 10-digit phone — add them in Customer.");
+      return;
+    }
     if (fulfilment === 'ship') {
       const missing = missingCourierFields(courierAddress);
       if (missing.length) {
@@ -504,7 +520,7 @@ export function PosPage() {
           onRemove={cart.remove}
           onCreateOrder={() => void createSale()}
           error={orderError}
-          createLabel={fulfilment === 'ship' ? 'Create courier sale' : undefined}
+          createLabel={fulfilment === 'ship' ? 'Create courier sale' : fulfilment === 'pickup' ? 'Create collect-later sale' : undefined}
           beforeTotals={
             <FulfilmentPanel
               value={fulfilment}
@@ -522,6 +538,7 @@ export function PosPage() {
                 }
               }}
               onAddressChange={setCourierAddress}
+              needsPhotos={cartNeedsPhotos}
               customerName={customer?.name}
               customerPhone={customer?.phone}
             />

@@ -43,6 +43,12 @@ function fulfilmentHtml(r: ReceiptData): string {
         f.ship_to ? row('Deliver to:', f.ship_to) : '',
         `<div class="b">Local delivery${f.rider ? ` by ${esc(f.rider)}` : ''}</div>`,
       ].join('');
+    case 'pickup':
+      return `<div class="rule"></div>${row('Delivery:', 'Collect from store', 'b')}`;
+    case 'pickup_ready':
+      return `<div class="rule"></div>${row('Ready for pickup since:', f.at, 'b')}`;
+    case 'collected':
+      return `<div class="rule"></div>${row('Collected:', f.at, 'b')}`;
     case 'to_be_shipped':
     default:
       return [
@@ -51,6 +57,27 @@ function fulfilmentHtml(r: ReceiptData): string {
         row('Status:', 'To be shipped', 'b'),
       ].join('');
   }
+}
+
+function photosHtml(r: ReceiptData): string {
+  const p = r.photos;
+  if (!p) return '';
+  const when = p.ready_by
+    ? `${esc(p.ready_label)}: ${esc(p.ready_by)}`
+    : `Ready ${p.production_days} day${p.production_days === 1 ? '' : 's'} after photos are received`;
+  return [
+    '<div class="rule"></div>',
+    '<div class="center b">PHOTO ITEMS</div>',
+    `<div class="center b">${when}</div>`,
+    p.submitted
+      ? '<div class="center small">Photos received - thank you.</div>'
+      : [
+          `<div class="center small">Scan to upload your ${p.photos_needed ? `${p.photos_needed} ` : ''}photos</div>`,
+          p.qr ? `<div class="center"><img class="qr" src="${esc(p.qr)}" alt="" /></div>` : '',
+          `<div class="center small wrap">${esc(p.url)}</div>`,
+          `<div class="center small">Link valid till ${esc(p.link_valid_until)}</div>`,
+        ].join(''),
+  ].join('');
 }
 
 function receiptBody(r: ReceiptData): string {
@@ -110,6 +137,7 @@ function receiptBody(r: ReceiptData): string {
     ${payments}
     ${r.balance_due ? row('Balance due', r.balance_due, 'b') : ''}
     ${fulfilmentHtml(r)}
+    ${photosHtml(r)}
     <div class="rule"></div>
     <div class="center">${r.footer.policy_lines.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
     <div class="center gap">${r.footer.thanks_lines.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
@@ -138,6 +166,7 @@ const STYLES = `
   .rule { border-top: 1px dashed #000; margin: 1.5mm 0; }
   .rule2 { border-top: 2px solid #000; margin: 1.5mm 0; }
   .gap { margin-top: 2mm; font-weight: 700; }
+  .qr { width: 34mm; height: 34mm; margin: 1mm auto; image-rendering: pixelated; }
   .dup { text-align: center; font-weight: 900; font-size: 13px; border: 2px solid #000; padding: 1mm; margin-bottom: 2mm; }
   table { width: 100%; border-collapse: collapse; }
   th { font-weight: 700; text-align: left; border-bottom: 1px dashed #000; padding: 0 0 1mm; }

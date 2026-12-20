@@ -1,0 +1,8 @@
+{% extends "emails/base.html" %}
+{% block email_content %}
+<h2 style="margin:0 0 12px;font-size:22px;color:#517b4b;">Ready for pickup</h2>
+<p style="margin:0 0 12px;">Hi {{ customer_name }}, your order <strong>{{ order_number }}</strong> is ready to collect from our store.</p>
+<p style="margin:0 0 12px;"><strong>Aurora Blings</strong><br>Beside Gandharbha Matha, Old Sadar Thana Road, Puri, Odisha 752002<br>Ph +91 78470 90866</p>
+<p style="margin:0 0 12px;">Please bring your order number or the phone number used for the order.</p>
+<p style="margin:14px 0 20px;"><a href="{{ order_url|default:'#' }}" style="display:inline-block;background:#517b4b;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:8px;font-weight:600;">View Order</a></p>
+{% endblock %}

@@ -1,3 +1,4 @@
+import { PhotoUploadCallout, type OrderPhotoUpload } from '@/components/photos/PhotoUploadCallout';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/Badge';
@@ -192,6 +193,9 @@ export const AccountOrdersPage: React.FC = () => {
                 <p>AWB: {selectedOrder.shipment?.awb_code || selectedOrder.tracking_number || 'N/A'}</p>
                 <p>Courier: {selectedOrder.shipment?.courier_name || selectedOrder.shipping_carrier || 'N/A'}</p>
                 <p>Updated: {formatDateTime(selectedOrder.updated_at)}</p>
+              </div>
+              <div className="mt-3">
+                <PhotoUploadCallout upload={(selectedOrder as { photo_upload?: OrderPhotoUpload | null }).photo_upload} />
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 {selectedOrder.shipment?.tracking_url ? (

@@ -10,6 +10,7 @@ import cartService from '@/services/api/cart';
 import { useCurrency } from '@/hooks/useCurrency';
 import { useShippingSummary } from '@/hooks/useShippingSummary';
 import { DeliveryCheck } from '@/components/storefront/DeliveryCheck';
+import { ProductPhotoNote } from '@/components/photos/ProductPhotoNote';
 import { WhatsAppIcon } from '@/components/storefront/WhatsAppButton';
 import { whatsappLink } from '@/lib/contact';
 import { OptimizedImage } from '@/components/ui/OptimizedImage';
@@ -638,6 +639,7 @@ export const ProductDetailPage: React.FC = () => {
                     )}
                   </p>
                 ) : null}
+                <ProductPhotoNote productId={product?.id} variantId={selectedVariant?.id} />
               </div>
               <ul className="space-y-2 text-sm text-black pt-2">
                 {featureRows.map((line, idx) => (

@@ -98,3 +98,6 @@ aurora-backups/
 .localprod/
 .env.local-prod
 aurora-backups/
+
+# Customer photos for personalised orders (never committed)
+backend/private_media/
