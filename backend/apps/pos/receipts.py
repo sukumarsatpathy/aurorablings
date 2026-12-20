@@ -28,14 +28,15 @@ ZERO = Decimal("0.00")
 #: Printed at the top of every receipt. Override any key with settings.RECEIPT_STORE.
 DEFAULT_STORE = {
     "name": "AURORA BLINGS",
-    "tagline": "Imitation Jewellery",
+    "tagline": "",
     "address_lines": [
-        "Beside Gandharbha Matha, Old Sadar Thana Rd",
-        "Puri, Odisha 752002",
+        "Shop Room, Ground Floor, Plot No. 368/1353",
+        "Khata No. 626/28, Kundheibenta Sahi",
+        "Clark Road, Puri - 752001",
     ],
     "phone": "+91 78470 90866",
     "email": "connect@aurorablings.com",
-    "website": "aurorablings.com",
+    "website": "",
 }
 
 #: Printed at the bottom. Approved wording, 2026-11-27.
@@ -47,7 +48,7 @@ DEFAULT_FOOTER = {
     ],
     "thanks_lines": [
         "Thank you for shopping with us!",
-        "Shop online: aurorablings.com",
+        "Follow us @aurora_blings_",
     ],
 }
 

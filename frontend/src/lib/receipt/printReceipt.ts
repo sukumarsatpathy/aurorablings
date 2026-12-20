@@ -117,7 +117,7 @@ function receiptBody(r: ReceiptData): string {
     <div class="rule2"></div>
     <div class="center title">${esc(r.title)}</div>
     <div class="small wrap">${esc(r.number_label)}: ${esc(r.number)}</div>
-    ${row('Date:', r.date)}
+    <div>Date: ${esc(r.date)}</div>
     ${r.cashier || r.counter ? row(r.cashier ? `Cashier: ${r.cashier}` : '', r.counter ? `Counter: ${r.counter}` : '') : ''}
     ${r.customer.name || r.customer.phone
       ? `<div class="wrap">Customer: ${esc(r.customer.name)}${r.customer.phone ? ` (${esc(r.customer.phone)})` : ''}</div>`

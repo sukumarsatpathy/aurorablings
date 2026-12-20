@@ -1429,7 +1429,7 @@ export const CheckoutPage: React.FC = () => {
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Delivery">
                   {([
                     { id: 'ship', title: 'Ship to my address', hint: 'Delivered by courier' },
-                    { id: 'pickup', title: 'Pick up from store', hint: 'Free · Old Sadar Thana Rd, Puri' },
+                    { id: 'pickup', title: 'Pick up from store', hint: 'Free · Clark Road, Puri' },
                   ] as const).map((option) => (
                     <button
                       key={option.id}
@@ -1449,7 +1449,7 @@ export const CheckoutPage: React.FC = () => {
               ) : null}
               {deliveryMode === 'pickup' ? (
                 <p className="rounded-xl bg-muted/50 px-4 py-3 text-xs text-muted-foreground">
-                  Collect from Aurora Blings, Beside Gandharbha Matha, Old Sadar Thana Road, Puri 752002.
+                  Collect from Aurora Blings, Shop Room, Ground Floor, Plot No. 368/1353, Khata No. 626/28, Kundheibenta Sahi, Clark Road, Puri - 752001.
                   We'll email you when your order is ready. Bring your order number or the phone number below.
                 </p>
               ) : null}

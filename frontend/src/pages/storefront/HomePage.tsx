@@ -130,7 +130,7 @@ export const HomePage: React.FC = () => {
             </div>
             <h4 className="text-3xl font-semibold text-foreground">Visit Our Store</h4>
             <p className="mt-2 text-base text-muted-foreground">
-              See and try every piece in person at our shop on Old Sadar Thana Road, Puri.{' '}
+              See and try every piece in person at our shop on Clark Road, Puri.{' '}
               <a
                 href="https://share.google/6uAuC49zFK2B5RRP7"
                 target="_blank"

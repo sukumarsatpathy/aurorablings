@@ -176,9 +176,11 @@ export function LuxuryFooter() {
                     <span>
                       Aurora Blings
                       <br />
-                      Beside Gandharbha Matha,
+                      Shop Room, Ground Floor, Plot No. 368/1353,
                       <br />
-                      Old Sadar Thana Road, Puri 752002
+                      Khata No. 626/28, Kundheibenta Sahi,
+                      <br />
+                      Clark Road, Puri - 752001
                     </span>
                   </li>
                   <li className="flex items-center justify-center gap-3 md:justify-start">
