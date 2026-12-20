@@ -62,6 +62,8 @@ export interface ShiftSummary {
   part_paid_open: number;
   /** Staff-confirmed Paytm UPI payments, to tick off against the Paytm app at close. */
   paytm_upi?: Array<{ order_number: string; amount: string; reference: string; at: string; by: string }>;
+  /** Staff-confirmed PhonePe QR payments, to tick off against the PhonePe Business app at close. */
+  phonepe_upi?: Array<{ order_number: string; amount: string; reference: string; at: string; by: string }>;
   /** Money spent during the shift. Cash ones are already inside cash_movements_net. */
   expenses?: ExpenseTotals & { items: ShiftExpenseRow[] };
 }
@@ -213,6 +215,16 @@ export interface PaymentState {
     at: string;
   }>;
 }
+
+/** UPI taken on the shop's own devices and confirmed by staff with the reference. */
+export type ManualUpiProvider = 'paytm' | 'phonepe';
+
+/** Display name for a tender's provider. */
+export const UPI_PROVIDER_NAMES: Record<string, string> = {
+  razorpay: 'Razorpay',
+  paytm: 'Paytm',
+  phonepe: 'PhonePe',
+};
 
 /**
  * What the counter gets back when it asks for UPI.
@@ -426,10 +438,14 @@ const posService = {
   },
 
   /**
-   * Staff confirming a UPI payment received on the shop's Paytm account.
+   * Staff confirming a UPI payment received on the shop's own merchant UPI —
+   * the Paytm device (default) or the PhonePe QR.
    * No amount is sent — the server credits the outstanding balance.
    */
-  upiTender: async (shiftId: string, payload: { order: string; reference: string }) => {
+  upiTender: async (
+    shiftId: string,
+    payload: { order: string; reference: string; provider?: ManualUpiProvider },
+  ) => {
     const { data } = await apiClient.post(`/v1/pos/shifts/${shiftId}/upi-tender/`, payload);
     return data as {
       tender_id: string;
@@ -459,6 +475,8 @@ const posService = {
       payment_status: string;
       /** UPI received on Paytm for this sale that must be refunded from the Paytm app. */
       paytm_upi_to_refund?: string;
+      /** UPI received on the PhonePe QR that must be refunded from the PhonePe Business app. */
+      phonepe_upi_to_refund?: string;
     };
   },
 };

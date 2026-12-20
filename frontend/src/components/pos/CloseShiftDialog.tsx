@@ -104,25 +104,30 @@ export function CloseShiftDialog({ shiftId, onCancel, onClosed }: Props) {
               </div>
             </dl>
 
-            {summary.paytm_upi && summary.paytm_upi.length > 0 && (
-              <details className="mt-3 rounded-lg border border-border px-3 py-2 text-sm">
-                <summary className="cursor-pointer font-medium">
-                  Paytm UPI to match ({summary.paytm_upi.length})
-                </summary>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Tick these off against the Paytm for Business app. Anything here that
-                  isn't in Paytm was confirmed without the money arriving.
-                </p>
-                <ul className="mt-2 space-y-1">
-                  {summary.paytm_upi.map((row) => (
-                    <li key={`${row.order_number}-${row.reference}`} className="flex justify-between gap-3 text-xs">
-                      <span className="font-mono">{row.order_number}</span>
-                      <span className="font-mono text-muted-foreground">ref {row.reference}</span>
-                      <span className="tabular-nums">{money(Number(row.amount))}</span>
-                    </li>
-                  ))}
-                </ul>
-              </details>
+            {([
+              { rows: summary.paytm_upi, name: 'Paytm', app: 'Paytm for Business' },
+              { rows: summary.phonepe_upi, name: 'PhonePe', app: 'PhonePe Business' },
+            ] as const).map(({ rows, name, app }) =>
+              rows && rows.length > 0 ? (
+                <details key={name} className="mt-3 rounded-lg border border-border px-3 py-2 text-sm">
+                  <summary className="cursor-pointer font-medium">
+                    {name} UPI to match ({rows.length})
+                  </summary>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Tick these off against the {app} app. Anything here that
+                    isn't in {name} was confirmed without the money arriving.
+                  </p>
+                  <ul className="mt-2 space-y-1">
+                    {rows.map((row) => (
+                      <li key={`${row.order_number}-${row.reference}`} className="flex justify-between gap-3 text-xs">
+                        <span className="font-mono">{row.order_number}</span>
+                        <span className="font-mono text-muted-foreground">ref {row.reference}</span>
+                        <span className="tabular-nums">{money(Number(row.amount))}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : null,
             )}
 
             {summary.expenses && summary.expenses.items.length > 0 && (

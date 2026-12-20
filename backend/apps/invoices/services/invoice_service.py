@@ -155,7 +155,7 @@ class InvoiceService:
             "discount": order.discount_amount,
             "total": order.grand_total,
             "currency": order.currency,
-            "payment_method": order.get_payment_method_display() if order.payment_method else "-",
+            "payment_method": cls._payment_method_label(order=order),
             "payment_status": order.payment_status,
             "order_status": order.status,
             "tracking_number": order.tracking_number,
@@ -164,6 +164,31 @@ class InvoiceService:
             "fulfilment_label": cls._fulfilment_label(order=order),
             "photo_info": cls._photo_info(order=order),
         }
+
+    @classmethod
+    def _payment_method_label(cls, *, order) -> str:
+        """
+        How the order was paid, as printed on the invoice.
+
+        Counter sales name each tender and the UPI rail it came in on, e.g.
+        "Cash + UPI (PhonePe)", matching the thermal receipt. Website orders
+        keep the order's own payment method exactly as before.
+        """
+        fallback = order.get_payment_method_display() if order.payment_method else "-"
+        if getattr(order, "channel", "") != "pos":
+            return fallback
+        try:
+            from apps.payments.models import TenderStatus
+            from apps.pos.receipts import _tender_label
+
+            labels = []
+            for t in order.tenders.filter(status=TenderStatus.CAPTURED).order_by("created_at"):
+                label = _tender_label(t.method, t.provider).replace("Paid by ", "").replace("Paid ", "")
+                if label not in labels:
+                    labels.append(label)
+            return " + ".join(labels) or fallback
+        except Exception:  # noqa: BLE001 - never fail an invoice over a label
+            return fallback
 
     @classmethod
     def _fulfilment_label(cls, *, order) -> str:

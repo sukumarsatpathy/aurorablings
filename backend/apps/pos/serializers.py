@@ -150,6 +150,8 @@ class UpiTenderSerializer(serializers.Serializer):
     """
     order = serializers.UUIDField()
     reference = serializers.CharField(max_length=40, trim_whitespace=True)
+    # Which merchant device took it. Optional so older tills (Paytm only) keep working.
+    provider = serializers.ChoiceField(choices=["paytm", "phonepe"], required=False, default="paytm")
 
 
 class VoidSaleSerializer(serializers.Serializer):

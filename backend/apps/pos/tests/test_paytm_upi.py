@@ -211,6 +211,121 @@ class PaytmUpiTests(TestCase):
         self.assertEqual(summary["by_tender"]["upi"]["total"], "4798.00")
 
 
+class PhonePeUpiTests(TestCase):
+    """The PhonePe QR at the counter: same manual confirmation as Paytm, kept apart."""
+
+    def setUp(self):
+        cache.clear()
+        self.staff = User.objects.create_user(
+            email="priya@aurorablings.com", password="x", first_name="P", last_name="S",
+            role=UserRole.STAFF,
+        )
+        self.terminal = POSTerminal.objects.create(code="SHOP-01", name="Shop")
+        self.shift = services.open_shift(terminal=self.terminal, staff=self.staff)
+
+    def _order(self, total="4798.00"):
+        return Order.objects.create(
+            status=OrderStatus.PLACED, payment_status=PaymentStatus.PENDING,
+            subtotal=Decimal(total), grand_total=Decimal(total),
+            channel=SalesChannel.POS, pos_shift=self.shift, pos_terminal=self.terminal,
+        )
+
+    def test_phonepe_confirmation_settles_the_balance(self):
+        order = self._order()
+        tender = services.take_upi_tender(
+            order=order, shift=self.shift, staff=self.staff, reference="5555", provider="phonepe",
+        )
+        order.refresh_from_db()
+        self.assertEqual(tender.provider, "phonepe")
+        self.assertEqual(tender.method, TenderMethod.UPI)
+        self.assertEqual(tender.amount_applied, Decimal("4798.00"))
+        self.assertEqual(order.payment_status, PaymentStatus.PAID)
+        self.assertEqual(order.payment_reference, "PHONEPE-UPI-5555")
+
+    def test_split_cash_then_phonepe(self):
+        order = self._order()
+        services.take_cash_tender(
+            order=order, shift=self.shift, staff=self.staff, amount_applied=Decimal("2000.00"),
+        )
+        tender = services.take_upi_tender(
+            order=order, shift=self.shift, staff=self.staff, reference="7777", provider="phonepe",
+        )
+        self.assertEqual(tender.amount_applied, Decimal("2798.00"))
+
+    def test_unknown_provider_is_refused(self):
+        with self.assertRaises(services.ShiftError):
+            services.take_upi_tender(
+                order=self._order(), shift=self.shift, staff=self.staff, reference="1234", provider="gpay",
+            )
+
+    def test_same_full_reference_on_paytm_and_phonepe_is_not_a_clash(self):
+        services.take_upi_tender(order=self._order(), shift=self.shift, staff=self.staff,
+                                 reference="412345678901", provider="paytm")
+        services.take_upi_tender(order=self._order(), shift=self.shift, staff=self.staff,
+                                 reference="412345678901", provider="phonepe")
+        with self.assertRaises(services.ShiftError):
+            services.take_upi_tender(order=self._order(), shift=self.shift, staff=self.staff,
+                                     reference="412345678901", provider="phonepe")
+
+    def test_void_reports_phonepe_refund_separately(self):
+        order = self._order("1000.00")
+        services.take_upi_tender(order=order, shift=self.shift, staff=self.staff,
+                                 reference="2222", provider="phonepe")
+        order.grand_total = Decimal("1500.00")
+        order.save(update_fields=["grand_total"])
+        from apps.payments import tender_service
+        tender_service.sync_payment_status(order=order)
+
+        voided = services.void_sale(order=order, staff=self.staff, reason="customer left")
+
+        self.assertEqual(voided.phonepe_upi_to_refund, Decimal("1000.00"))
+        self.assertEqual(voided.paytm_upi_to_refund, Decimal("0"))
+        self.assertFalse(order.tenders.filter(status=TenderStatus.CAPTURED).exists())
+
+    def test_shift_summary_lists_phonepe_apart_from_paytm(self):
+        services.take_upi_tender(order=self._order(), shift=self.shift, staff=self.staff,
+                                 reference="1111", provider="paytm")
+        services.take_upi_tender(order=self._order(), shift=self.shift, staff=self.staff,
+                                 reference="2222", provider="phonepe")
+        summary = services.shift_summary(self.shift)
+        self.assertEqual([r["reference"] for r in summary["paytm_upi"]], ["1111"])
+        self.assertEqual([r["reference"] for r in summary["phonepe_upi"]], ["2222"])
+        self.assertEqual(summary["by_tender"]["upi"]["count"], 2)
+
+    def test_receipt_and_invoice_name_phonepe(self):
+        from apps.invoices.services.invoice_service import InvoiceService
+        from apps.pos.receipts import _payments
+
+        order = self._order()
+        services.take_cash_tender(
+            order=order, shift=self.shift, staff=self.staff, amount_applied=Decimal("2000.00"),
+        )
+        services.take_upi_tender(order=order, shift=self.shift, staff=self.staff,
+                                 reference="3333", provider="phonepe")
+        rows = _payments(order)
+        self.assertEqual([r["label"] for r in rows], ["Paid by Cash", "Paid by UPI (PhonePe)"])
+        self.assertEqual(rows[1]["reference"], "3333")
+        self.assertEqual(InvoiceService._payment_method_label(order=order), "Cash + UPI (PhonePe)")
+
+    def test_api_accepts_phonepe(self):
+        client = APIClient()
+        client.force_authenticate(self.staff)
+        order = self._order("799.00")
+        ok = client.post(
+            reverse("pos:upi-tender", args=[self.shift.id]),
+            {"order": str(order.id), "reference": "9876", "provider": "phonepe"}, format="json",
+        )
+        self.assertEqual(ok.status_code, 201)
+        state = client.get(reverse("pos:payment-state", args=[order.id]))
+        self.assertEqual(state.data["tenders"][0]["provider"], "phonepe")
+
+        bad = client.post(
+            reverse("pos:upi-tender", args=[self.shift.id]),
+            {"order": str(self._order().id), "reference": "9876", "provider": "gpay"}, format="json",
+        )
+        self.assertEqual(bad.status_code, 400)
+
+
 class PaytmUpiApiTests(TestCase):
     def setUp(self):
         cache.clear()

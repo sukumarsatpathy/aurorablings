@@ -265,15 +265,22 @@ def take_cash_tender(
 FULL_UPI_REFERENCE_LENGTH = 12
 MIN_UPI_REFERENCE_LENGTH = 4
 
+#: UPI taken on the shop's own merchant devices, with no callback into this
+#: system: the Paytm Soundbox / device and the PhonePe QR standee. Staff confirm
+#: each one with the UPI reference. Key = tender provider, value = display name.
+MANUAL_UPI_PROVIDERS = {"paytm": "Paytm", "phonepe": "PhonePe"}
+
 
 def normalise_upi_reference(reference: str) -> str:
     return "".join(ch for ch in str(reference or "") if ch.isalnum()).upper()
 
 
 @transaction.atomic
-def take_upi_tender(*, order: Order, shift: POSShift, staff, reference: str):
+def take_upi_tender(*, order: Order, shift: POSShift, staff, reference: str, provider: str = "paytm"):
     """
-    Record a UPI payment the customer made on the shop's Paytm merchant account.
+    Record a UPI payment the customer made on one of the shop's own merchant
+    UPI rails — the Paytm device (``provider="paytm"``, the default) or the
+    PhonePe QR (``provider="phonepe"``).
 
     Paytm's Soundbox and standee have no callback into this system, so a person
     confirms it: they heard the Soundbox (or saw it in the Paytm app) and type
@@ -295,17 +302,22 @@ def take_upi_tender(*, order: Order, shift: POSShift, staff, reference: str):
     if not shift.is_open:
         raise ShiftError("Cannot take a payment against a closed shift.")
 
+    provider = str(provider or "paytm").strip().lower()
+    if provider not in MANUAL_UPI_PROVIDERS:
+        raise ShiftError(f"Unknown UPI provider '{provider}'.")
+    label = MANUAL_UPI_PROVIDERS[provider]
+
     ref = normalise_upi_reference(reference)
     if len(ref) < MIN_UPI_REFERENCE_LENGTH:
         raise ShiftError(
-            f"Enter the UPI reference from the Paytm app (at least the last "
+            f"Enter the UPI reference from the {label} app (at least the last "
             f"{MIN_UPI_REFERENCE_LENGTH} characters)."
         )
 
     if len(ref) >= FULL_UPI_REFERENCE_LENGTH:
         clash = (
             OrderTender.objects
-            .filter(provider="paytm", status=TenderStatus.CAPTURED, raw__upi_reference=ref)
+            .filter(provider=provider, status=TenderStatus.CAPTURED, raw__upi_reference=ref)
             .select_related("order")
             .first()
         )
@@ -324,11 +336,11 @@ def take_upi_tender(*, order: Order, shift: POSShift, staff, reference: str):
         order=order,
         method=TenderMethod.UPI,
         amount_applied=amount,
-        provider="paytm",
+        provider=provider,
         collected_by=staff,
         shift=shift,
         payment_method="upi",
-        notes=f"Paytm UPI ref {ref}",
+        notes=f"{label} UPI ref {ref}",
         raw={"upi_reference": ref, "confirmed_manually": True},
     )
 
@@ -336,12 +348,12 @@ def take_upi_tender(*, order: Order, shift: POSShift, staff, reference: str):
     # "paid" with no reference on it. Give it the one staff typed.
     order.refresh_from_db()
     if not order.payment_reference:
-        order.payment_reference = f"PAYTM-UPI-{ref}"
+        order.payment_reference = f"{provider.upper()}-UPI-{ref}"
         order.save(update_fields=["payment_reference"])
 
     logger.info(
-        "pos_paytm_upi_confirmed", order_id=str(order.id), amount=str(amount),
-        reference=ref, staff=getattr(staff, "id", None),
+        "pos_manual_upi_confirmed", provider=provider, order_id=str(order.id),
+        amount=str(amount), reference=ref, staff=getattr(staff, "id", None),
     )
     return tender
 
@@ -395,7 +407,7 @@ def void_sale(*, order: Order, staff, reason: str) -> Order:
     # A staff-confirmed Paytm UPI leg is not a gateway payment this system can
     # refund through an API — it is a ledger entry a person made. Voiding takes
     # it back out; the money itself is refunded from the Paytm for Business app.
-    manual_upi_legs = captured.filter(method=TenderMethod.UPI, provider="paytm")
+    manual_upi_legs = captured.filter(method=TenderMethod.UPI, provider__in=list(MANUAL_UPI_PROVIDERS))
     gateway_legs = captured.exclude(method=TenderMethod.CASH).exclude(pk__in=manual_upi_legs.values("pk"))
     if gateway_legs.exists():
         raise ShiftError(
@@ -409,11 +421,14 @@ def void_sale(*, order: Order, staff, reason: str) -> Order:
         refunded += tender.amount_applied
 
     upi_to_refund = ZERO
+    to_refund_by_provider = {key: ZERO for key in MANUAL_UPI_PROVIDERS}
     for tender in list(manual_upi_legs):
+        name = MANUAL_UPI_PROVIDERS.get(tender.provider, tender.provider)
         tender_service.void_tender(
-            tender=tender, reason=f"sale voided: {reason} (refund via Paytm app)", changed_by=staff,
+            tender=tender, reason=f"sale voided: {reason} (refund via {name} app)", changed_by=staff,
         )
         upi_to_refund += tender.amount_applied
+        to_refund_by_provider[tender.provider] = to_refund_by_provider.get(tender.provider, ZERO) + tender.amount_applied
 
     order.refresh_from_db()
 
@@ -427,8 +442,10 @@ def void_sale(*, order: Order, staff, reason: str) -> Order:
         cash_refunded=str(refunded), paytm_upi_to_refund=str(upi_to_refund), reason=reason,
         staff=getattr(staff, "id", None),
     )
-    # Not a field — read by the view so staff are told to refund the UPI part.
-    order.paytm_upi_to_refund = upi_to_refund
+    # Not fields — read by the view so staff are told to refund the UPI part,
+    # and from which app.
+    order.paytm_upi_to_refund = to_refund_by_provider.get("paytm", ZERO)
+    order.phonepe_upi_to_refund = to_refund_by_provider.get("phonepe", ZERO)
     return order
 
 
@@ -515,6 +532,17 @@ def shift_summary(shift: POSShift) -> dict:
                 "by": getattr(t.collected_by, "email", "") if t.collected_by_id else "",
             }
             for t in tenders.filter(provider="paytm").select_related("order", "collected_by").order_by("created_at")
+        ],
+        # The same, for the PhonePe QR — tick off against the PhonePe Business app.
+        "phonepe_upi": [
+            {
+                "order_number": t.order.order_number,
+                "amount": money(t.amount_applied),
+                "reference": (t.raw or {}).get("upi_reference", ""),
+                "at": t.created_at,
+                "by": getattr(t.collected_by, "email", "") if t.collected_by_id else "",
+            }
+            for t in tenders.filter(provider="phonepe").select_related("order", "collected_by").order_by("created_at")
         ],
     }
 

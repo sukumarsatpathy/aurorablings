@@ -357,6 +357,7 @@ class UpiTenderView(APIView):
                 shift=shift,
                 staff=request.user,
                 reference=payload.validated_data["reference"],
+                provider=payload.validated_data.get("provider") or "paytm",
             )
         except (services.ShiftError, TenderError) as exc:
             return _bad(exc, status.HTTP_409_CONFLICT)
@@ -431,6 +432,7 @@ class VoidSaleView(APIView):
             return _bad(exc, status.HTTP_409_CONFLICT)
 
         upi_to_refund = getattr(order, "paytm_upi_to_refund", None)
+        phonepe_to_refund = getattr(order, "phonepe_upi_to_refund", None)
         return Response({
             "order_number": order.order_number,
             "status": order.status,
@@ -438,6 +440,8 @@ class VoidSaleView(APIView):
             # Non-zero means UPI was received on Paytm for this sale and has to be
             # refunded to the customer from the Paytm for Business app.
             "paytm_upi_to_refund": str(upi_to_refund) if upi_to_refund else "0.00",
+            # Same, for UPI received on the PhonePe QR (refund from PhonePe Business).
+            "phonepe_upi_to_refund": str(phonepe_to_refund) if phonepe_to_refund else "0.00",
         })
 
 

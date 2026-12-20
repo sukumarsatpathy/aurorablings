@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { printOrderReceipt } from '@/lib/receipt/printReceipt';
-import { receiptService, type ReceiptPhotos } from '@/services/api/pos';
+import { receiptService, UPI_PROVIDER_NAMES, type ReceiptPhotos } from '@/services/api/pos';
 
 import type { PaymentState } from '@/services/api/pos';
 
@@ -123,9 +123,9 @@ export function ReceiptPanel({ orderId, orderNumber, state, customerPhone, onDon
           <div key={i} className="flex justify-between text-muted-foreground">
             <dt className="capitalize">
               {t.method === 'upi'
-                ? t.provider === 'paytm'
-                  ? `UPI · Paytm${t.reference ? ` · ref ${t.reference}` : ''}`
-                  : 'UPI · Razorpay'
+                ? `UPI · ${UPI_PROVIDER_NAMES[t.provider || 'razorpay'] || t.provider}${
+                    t.reference ? ` · ref ${t.reference}` : ''
+                  }`
                 : t.method}
             </dt>
             <dd className="font-mono text-xs text-foreground tabular-nums">{money(t.amount)}</dd>

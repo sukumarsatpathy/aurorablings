@@ -1,10 +1,11 @@
 import { useState } from 'react';
 
 import { usePaymentPolling } from '@/hooks/usePaymentPolling';
-import posService, { type PosOrder } from '@/services/api/pos';
+import posService, { UPI_PROVIDER_NAMES, type PosOrder } from '@/services/api/pos';
 
 import { CashTenderDialog } from './CashTenderDialog';
 import { DiscountDialog } from './DiscountDialog';
+import { ManualUpiDialog } from './ManualUpiDialog';
 import { ReceiptPanel } from './ReceiptPanel';
 import { UpiQrScreen } from './UpiQrScreen';
 import { money } from './money';
@@ -45,7 +46,7 @@ export function PaymentStage({
   onBack,
 }: Props) {
   const { state, refresh } = usePaymentPolling(order.order_id, true);
-  const [dialog, setDialog] = useState<'none' | 'cash' | 'split' | 'discount'>('none');
+  const [dialog, setDialog] = useState<'none' | 'cash' | 'split' | 'discount' | 'paytm' | 'phonepe'>('none');
   const [collection, setCollection] = useState<Collection | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -107,11 +108,17 @@ export function PaymentStage({
     setBusy(true);
     try {
       const result = await posService.voidSale(order.order_id, reason);
-      const upiToRefund = Number(result?.paytm_upi_to_refund || 0);
-      if (upiToRefund > 0) {
-        // The ledger is reversed, but the money is sitting in the Paytm account.
+      // The ledger is reversed, but UPI taken on the shop's own devices is
+      // sitting in that merchant account and has to be refunded from its app.
+      const refunds = [
+        { amount: Number(result?.paytm_upi_to_refund || 0), app: 'Paytm', where: 'the Paytm for Business app' },
+        { amount: Number(result?.phonepe_upi_to_refund || 0), app: 'PhonePe', where: 'the PhonePe Business app' },
+      ].filter((r) => r.amount > 0);
+      if (refunds.length > 0) {
         window.alert(
-          `Sale voided. ${money(upiToRefund)} was received by UPI on Paytm — refund it to the customer from the Paytm for Business app.`,
+          `Sale voided. ${refunds
+            .map((r) => `${money(r.amount)} was received by UPI on ${r.app} — refund it from ${r.where}.`)
+            .join(' ')}`,
         );
       }
       onVoided();
@@ -240,7 +247,12 @@ export function PaymentStage({
           <ul className="mt-3 space-y-1 text-sm">
             {state.tenders.map((t, i) => (
               <li key={i} className="flex justify-between text-muted-foreground">
-                <span className="uppercase">{t.method}</span>
+                <span className="uppercase">
+                  {t.method}
+                  {t.method === 'upi' && t.provider && (
+                    <span className="normal-case"> · {UPI_PROVIDER_NAMES[t.provider] || t.provider}</span>
+                  )}
+                </span>
                 <span className="tabular-nums">− {money(t.amount)}</span>
               </li>
             ))}
@@ -310,6 +322,37 @@ export function PaymentStage({
               </button>
             </div>
 
+            {/*
+              UPI taken on the shop's own devices. These don't report back to
+              the system, so staff confirm each with the UPI reference — which
+              then prints on the receipt. Usable for the balance of a split sale
+              too: close the QR after the cash leg and tap one of these.
+            */}
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                className="rounded-lg border border-border px-3 py-3 text-sm font-semibold disabled:opacity-50"
+                onClick={() => setDialog('paytm')}
+              >
+                Paytm
+                <span className="block text-[10px] font-medium text-muted-foreground">
+                  device · enter UPI ref
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                className="rounded-lg border border-border px-3 py-3 text-sm font-semibold disabled:opacity-50"
+                onClick={() => setDialog('phonepe')}
+              >
+                PhonePe
+                <span className="block text-[10px] font-medium text-muted-foreground">
+                  QR · enter UPI ref
+                </span>
+              </button>
+            </div>
+
             <div className="mt-2 flex gap-2">
               <button
                 type="button"
@@ -348,6 +391,20 @@ export function PaymentStage({
           onClose={() => setDialog('none')}
           onApplied={(grandTotal) => {
             setTotal(grandTotal);
+            setDialog('none');
+            void refresh();
+          }}
+        />
+      )}
+
+      {(dialog === 'paytm' || dialog === 'phonepe') && (
+        <ManualUpiDialog
+          orderId={order.order_id}
+          shiftId={shiftId}
+          provider={dialog}
+          balanceDue={balance}
+          onClose={() => setDialog('none')}
+          onTaken={() => {
             setDialog('none');
             void refresh();
           }}
