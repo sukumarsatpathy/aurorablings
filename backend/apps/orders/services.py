@@ -92,6 +92,41 @@ def _normalise_checkout_address(address: dict | None) -> dict:
     return payload
 
 
+HAMPER_MIN_DELIVERY_DAYS_SETTING = "hamper_min_delivery_days"
+
+
+def hamper_min_delivery_days() -> int:
+    """How many days ahead the earliest hamper delivery date is (default 2)."""
+    from apps.features.services import get_setting
+
+    try:
+        return max(0, int(get_setting(HAMPER_MIN_DELIVERY_DAYS_SETTING, default=2)))
+    except (TypeError, ValueError):
+        return 2
+
+
+def _hamper_delivery_date(cart, delivery_date, fulfilment_type):
+    """
+    A website order with a hamper needs the customer's preferred delivery (or
+    pickup) date, at least `hamper_min_delivery_days` ahead. Other orders don't
+    ask for one, and any date sent with them is ignored.
+    """
+    from datetime import timedelta
+
+    hampers = getattr(cart, "hampers", None)
+    if hampers is None or not hampers.exists():
+        return None
+    word = "pickup" if str(fulfilment_type) == FulfilmentType.PICKUP else "delivery"
+    if not delivery_date:
+        raise ValidationError(f"Please choose a preferred {word} date for your hamper.")
+    earliest = timezone.localdate() + timedelta(days=hamper_min_delivery_days())
+    if delivery_date < earliest:
+        raise ValidationError(
+            f"The earliest {word} date for a hamper is {earliest.strftime('%d %b %Y')}."
+        )
+    return delivery_date
+
+
 @transaction.atomic
 def checkout_place_order(
     *,
@@ -111,8 +146,17 @@ def checkout_place_order(
     save_address: bool = True,
     guest_checkout: bool = False,
     fulfilment_type: str = FulfilmentType.SHIP,
+    delivery_date=None,
 ) -> tuple[Order, object | None]:
     resolved_user = user
+
+    # The website takes no cash on delivery — every order is paid in full
+    # online before it ships (hampers included). Counter sales and admin-created
+    # orders go through their own paths and are not affected.
+    if payment_method not in ONLINE_PAYMENT_METHODS:
+        raise ValidationError("Please pay online to place your order — cash on delivery isn't available.")
+
+    delivery_date = _hamper_delivery_date(cart, delivery_date, fulfilment_type)
     account_payload = dict(account_data or {})
     shipping_address = _normalise_checkout_address(shipping_address)
 
@@ -204,6 +248,10 @@ def checkout_place_order(
         fulfilment_type=fulfilment_type,
     )
 
+    if delivery_date is not None:
+        order.requested_delivery_date = delivery_date
+        order.save(update_fields=["requested_delivery_date"])
+
     if is_guest_checkout and order.contact_wants_account:
         # They chose not to have an account. Without this the post-payment task
         # would create one from the receipt email and send a welcome mail —
@@ -277,6 +325,11 @@ def build_order_confirmation_email_context(*, order: Order, customer_name: str =
         "user_name": customer_name,
         "customer_name": customer_name,
         "order_url": f"/account/orders/{order.id}",
+        # Website hamper orders: the date the customer asked for.
+        "requested_delivery_date": (
+            order.requested_delivery_date.strftime("%d %b %Y") if order.requested_delivery_date else ""
+        ),
+        "is_pickup": order.fulfilment_type == FulfilmentType.PICKUP,
     }
 
 

@@ -12,6 +12,8 @@ interface Props {
   balanceDue: string;
   /** Money already on the sale (e.g. a cash leg taken first). */
   alreadyPaid: string;
+  /** Reminder emails need it; warn when the sale has none. */
+  customerEmail?: string;
   onClose: () => void;
   /** Advance taken and the sale booked. */
   onBooked: (booking: PosBooking) => void;
@@ -40,7 +42,7 @@ const apiError = (err: unknown, fallback: string) => {
  * once the balance is paid — the dialog says so, because the customer is
  * standing there and should hear it before paying.
  */
-export function AdvanceDialog({ orderId, shiftId, balanceDue, alreadyPaid, onClose, onBooked, onQrRaised }: Props) {
+export function AdvanceDialog({ orderId, shiftId, balanceDue, alreadyPaid, customerEmail, onClose, onBooked, onQrRaised }: Props) {
   const balance = Number(balanceDue);
   const paidBefore = Number(alreadyPaid);
   const [method, setMethod] = useState<Method>(paidBefore > 0 ? 'none' : 'cash');
@@ -212,6 +214,13 @@ export function AdvanceDialog({ orderId, shiftId, balanceDue, alreadyPaid, onClo
             />
           </label>
         </div>
+
+        {!customerEmail?.trim() && (
+          <p className="mt-3 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-800">
+            No customer email on this sale, so no balance-due reminder emails will go out. To send them, cancel here,
+            go back, and add the email under Customer before ringing up — or remind the customer yourself.
+          </p>
+        )}
 
         {takingMoney && value > 0 && value <= balance && (
           <p className="mt-3 rounded-lg bg-muted/60 px-3 py-2 text-sm">

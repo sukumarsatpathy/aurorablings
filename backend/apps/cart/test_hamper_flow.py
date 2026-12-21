@@ -455,3 +455,54 @@ class PosHamperTests(HamperFixture):
         client.force_authenticate(self.staff)
         r = client.post("/api/v1/pos/quote/", {"items": [], "hampers": self._hamper()}, format="json")
         self.assertEqual(r.status_code, 400)
+
+
+class WebsiteCheckoutRulesTests(HamperFixture):
+    """Website orders: online payment only; hampers need a preferred delivery date."""
+
+    def _checkout(self, **kw):
+        from datetime import timedelta
+        from unittest.mock import patch
+
+        from django.utils import timezone
+
+        args = dict(
+            cart=self.cart, shipping_address=dict(ADDRESS), payment_method="razorpay", guest_checkout=True,
+            delivery_date=timezone.localdate() + timedelta(days=3),
+        )
+        args.update(kw)
+        with patch("apps.invoices.tasks.generate_invoice_task.delay"):
+            return order_services.checkout_place_order(**args)
+
+    def _hamper_cart(self):
+        services.add_item(cart=self.cart, variant_id=self.earring.id, quantity=1)
+        hampers.add_hamper(cart=self.cart, template_id=self.small.id,
+                           pack=[{"item_id": str(self.loose(self.earring).id)}])
+
+    def test_cash_on_delivery_refused(self):
+        services.add_item(cart=self.cart, variant_id=self.earring.id, quantity=1)
+        with self.assertRaises(ValidationError):
+            self._checkout(payment_method="cod")
+
+    def test_hamper_order_keeps_the_delivery_date(self):
+        from datetime import timedelta
+        from django.utils import timezone
+
+        self._hamper_cart()
+        order, _ = self._checkout()
+        self.assertEqual(order.requested_delivery_date, timezone.localdate() + timedelta(days=3))
+
+    def test_hamper_needs_a_date_not_too_soon(self):
+        from datetime import timedelta
+        from django.utils import timezone
+
+        self._hamper_cart()
+        with self.assertRaises(ValidationError):
+            self._checkout(delivery_date=None)
+        with self.assertRaises(ValidationError):
+            self._checkout(delivery_date=timezone.localdate() + timedelta(days=1))   # default lead time is 2
+
+    def test_ordinary_order_ignores_the_date(self):
+        services.add_item(cart=self.cart, variant_id=self.earring.id, quantity=1)
+        order, _ = self._checkout(delivery_date=None)
+        self.assertIsNone(order.requested_delivery_date)

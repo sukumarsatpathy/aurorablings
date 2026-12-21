@@ -35,6 +35,13 @@
                             Order ID: <strong>#{{order_id}}</strong>
                         </p>
 
+                        {% if requested_delivery_date %}
+                        <p style="color:#7E8299;">
+                            🎁 Preferred {% if is_pickup %}pickup{% else %}delivery{% endif %} date: <strong>{{ requested_delivery_date }}</strong><br>
+                            We'll call or WhatsApp you to confirm the time before your hamper is dispatched.
+                        </p>
+                        {% endif %}
+
                         <!-- CTA -->
                         <div style="margin:20px 0;">
                             <a href="{{order_url}}"

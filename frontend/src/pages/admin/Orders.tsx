@@ -330,6 +330,11 @@ export const Orders: React.FC = () => {
         <span className="flex flex-col">
           <span>#{item.order_number}</span>
           {item.booking ? <BookingBadge booking={item.booking} /> : null}
+          {item.requested_delivery_date ? (
+            <span className="mt-1 inline-block w-fit rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+              🎁 {item.fulfilment_type === 'pickup' ? 'Pickup' : 'Deliver'} {formatBookingDate(item.requested_delivery_date)}
+            </span>
+          ) : null}
         </span>
       ),
     },
@@ -1382,6 +1387,17 @@ export const Orders: React.FC = () => {
               <label className="text-xs font-bold uppercase text-muted-foreground">Notes</label>
               <Input value={formData.notes} onChange={(e) => setFormData({ ...formData, notes: e.target.value })} />
             </div>
+
+            {editingOrder?.requested_delivery_date ? (
+              <div className="md:col-span-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm">
+                <p className="text-xs font-bold uppercase text-amber-900">Hamper — customer's preferred date</p>
+                <p>
+                  {editingOrder.fulfilment_type === 'pickup' ? 'Pickup' : 'Delivery'} on{' '}
+                  <strong>{formatBookingDate(editingOrder.requested_delivery_date)}</strong>. Confirm the time with the customer by
+                  call / WhatsApp before dispatch.
+                </p>
+              </div>
+            ) : null}
 
             {editingOrder?.booking ? (
               <div className="md:col-span-2 rounded-xl border border-violet-300 bg-violet-50 p-3 text-sm space-y-1">

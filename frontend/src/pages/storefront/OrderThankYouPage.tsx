@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { useCurrency } from '@/hooks/useCurrency';
 import apiClient from '@/services/api/client';
-import { groupByHamper, hamperLineLabel } from '@/lib/hampers';
+import { formatDateOnly, groupByHamper, hamperLineLabel } from '@/lib/hampers';
 
 type OrderAddress = Record<string, string>;
 
@@ -39,6 +39,8 @@ type ThankYouOrder = {
   notes?: string;
   items?: OrderItem[];
   hampers?: Array<{ id: string; name: string; gift_message?: string }>;
+  requested_delivery_date?: string | null;
+  fulfilment_type?: string;
 };
 
 const formatAddress = (address: OrderAddress | undefined) => {
@@ -174,6 +176,13 @@ export const OrderThankYouPage: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <Card className="p-6 rounded-2xl lg:col-span-2 space-y-4">
             <h2 className="text-lg font-bold">Order Items</h2>
+            {order.requested_delivery_date ? (
+              <p className="rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 text-sm">
+                🎁 Preferred {order.fulfilment_type === 'pickup' ? 'pickup' : 'delivery'} date:{' '}
+                <strong>{formatDateOnly(order.requested_delivery_date)}</strong>. We'll call or WhatsApp you to confirm the
+                time before your hamper is dispatched.
+              </p>
+            ) : null}
             {(order.items || []).length === 0 ? (
               <p className="text-sm text-muted-foreground">No items found in this order.</p>
             ) : (

@@ -484,6 +484,7 @@ export function PaymentStage({
           shiftId={shiftId}
           balanceDue={String(balance)}
           alreadyPaid={String(paid)}
+          customerEmail={state?.contact_email}
           onClose={() => setDialog('none')}
           onBooked={(b) => {
             setDialog('none');

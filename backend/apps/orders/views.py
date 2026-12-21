@@ -175,6 +175,7 @@ class PlaceOrderView(APIView):
             save_address=data.get("save_address", True),
             guest_checkout=data.get("guest_checkout", False),
             fulfilment_type=data.get("fulfilment_type", "ship"),
+            delivery_date=data.get("delivery_date"),
         )
         response_data = OrderDetailSerializer(order, context={"request": request}).data
         if not order.user_id:

@@ -412,6 +412,11 @@ class POSBooking(models.Model):
     )
     cancel_reason = models.CharField(max_length=255, blank=True)
 
+    # Balance-due reminder emails already sent (one of each, ever).
+    reminder_before_sent_at = models.DateTimeField(null=True, blank=True)
+    reminder_due_sent_at = models.DateTimeField(null=True, blank=True)
+    reminder_overdue_sent_at = models.DateTimeField(null=True, blank=True)
+
     class Meta:
         verbose_name = _("POS booking")
         verbose_name_plural = _("POS bookings")

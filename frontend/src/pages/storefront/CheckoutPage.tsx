@@ -293,6 +293,16 @@ export const CheckoutPage: React.FC = () => {
   const [placingOrder, setPlacingOrder] = useState(false);
   const [orderError, setOrderError] = useState('');
   const [orderNotes, setOrderNotes] = useState('');
+  // Hamper orders ask for a preferred delivery (or pickup) date; the exact
+  // time is confirmed with the customer by call / WhatsApp before dispatch.
+  const [cartHasHamper, setCartHasHamper] = useState(false);
+  const [deliveryDate, setDeliveryDate] = useState('');
+  const [hamperLeadDays, setHamperLeadDays] = useState(2);
+  const earliestHamperDate = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + hamperLeadDays);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }, [hamperLeadDays]);
   const [contactEmail, setContactEmail] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const navigate = useNavigate();
@@ -308,6 +318,7 @@ export const CheckoutPage: React.FC = () => {
 
   const syncCartPricing = (payload: any) => {
     const data = payload?.data || {};
+    setCartHasHamper(Array.isArray(data?.hampers) && data.hampers.length > 0);
     const couponCode = String(data?.coupon_code || '').trim();
     setAppliedCouponCode(couponCode);
     setCouponInput((prev) => prev || couponCode);
@@ -543,6 +554,8 @@ export const CheckoutPage: React.FC = () => {
       .then((response: any) => {
         const value = response?.data?.checkout_guest_enabled;
         if (value === false || value === 'false') setGuestCheckoutAllowed(false);
+        const lead = Number(response?.data?.hamper_min_delivery_days);
+        if (Number.isFinite(lead) && lead >= 0) setHamperLeadDays(lead);
         const pickup = response?.data?.checkout_store_pickup_enabled;
         if (pickup === false || pickup === 'false') {
           setPickupAllowed(false);
@@ -871,6 +884,11 @@ export const CheckoutPage: React.FC = () => {
       if (billingPincode && billingPincode.length !== 6) validationErrors['billing.pincode'] = 'Enter a valid 6-digit pincode.';
     }
 
+    if (cartHasHamper) {
+      if (!deliveryDate) validationErrors['delivery_date'] = `Choose a preferred ${isPickup ? 'pickup' : 'delivery'} date for your hamper.`;
+      else if (deliveryDate < earliestHamperDate) validationErrors['delivery_date'] = 'Please choose a later date.';
+    }
+
     if (Object.keys(validationErrors).length > 0) {
       applyValidationErrors(validationErrors, 'Please correct highlighted fields before proceeding.');
       return;
@@ -903,6 +921,7 @@ export const CheckoutPage: React.FC = () => {
         create_account: false,
         save_address: !isGuest && !isPickup,
         guest_checkout: isGuest,
+        ...(cartHasHamper ? { delivery_date: deliveryDate } : {}),
       });
 
       const placedOrder = response?.data || null;
@@ -1475,6 +1494,34 @@ export const CheckoutPage: React.FC = () => {
                   Collect from Aurora Blings, Shop Room, Ground Floor, Plot No. 368/1353, Khata No. 626/28, Kundheibenta Sahi, Clark Road, Puri - 752001.
                   We'll email you when your order is ready. Bring your order number or the phone number below.
                 </p>
+              ) : null}
+
+              {cartHasHamper ? (
+                <div className="space-y-2 rounded-xl border border-primary/30 bg-primary/5 p-4">
+                  <label htmlFor="hamper-delivery-date" className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
+                    🎁 Preferred {deliveryMode === 'pickup' ? 'pickup' : 'delivery'} date for your hamper
+                  </label>
+                  <input
+                    id="hamper-delivery-date"
+                    type="date"
+                    min={earliestHamperDate}
+                    value={deliveryDate}
+                    onChange={(e) => {
+                      setDeliveryDate(e.target.value);
+                      setFieldErrors((prev) => {
+                        const next = { ...prev };
+                        delete next['delivery_date'];
+                        return next;
+                      });
+                    }}
+                    className={`h-11 w-full rounded-xl border bg-white px-3 text-sm sm:w-64 ${fieldErrors['delivery_date'] ? 'border-red-500' : 'border-border'}`}
+                  />
+                  {fieldErrors['delivery_date'] ? <p className="text-xs text-red-600">{fieldErrors['delivery_date']}</p> : null}
+                  <p className="text-xs text-muted-foreground">
+                    Delivery time varies by location — we'll call or WhatsApp you to confirm before your hamper is dispatched.
+                    Hampers are paid in full now and are non-returnable.
+                  </p>
+                </div>
               ) : null}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

@@ -240,3 +240,77 @@ class BookingApiTests(BookingFixture):
         rows = r.data.get("data", r.data)
         self.assertEqual([row["order_number"] for row in rows], [booked.order_number])
         self.assertEqual(rows[0]["booking"]["balance_due"], "700.00")
+
+
+class ReminderTests(BookingFixture):
+    def _booking(self, due_in_days, email="asha@example.com"):
+        order = self.advance(self.sale(contact_email=email, contact_name="Asha"))
+        booking = self.book(order, due=timezone.localdate() + timedelta(days=max(due_in_days, 0)))
+        if due_in_days < 0:
+            POSBooking.objects.filter(pk=booking.pk).update(due_date=timezone.localdate() + timedelta(days=due_in_days))
+        booking.refresh_from_db()
+        return booking
+
+    def _run(self, today=None):
+        from unittest.mock import patch
+        from apps.pos import reminders
+
+        with patch("apps.personalisation.tasks.send_branded_email_task", return_value=True) as send:
+            result = reminders.send_booking_reminders(today=today)
+        return result, send
+
+    def test_before_due_and_overdue_each_sent_once(self):
+        booking = self._booking(2)
+        result, send = self._run()
+        self.assertEqual(result["sent"], 1)
+        self.assertEqual(send.call_args.kwargs["context"]["stage"], "before")
+        self.assertEqual(send.call_args.kwargs["context"]["balance_due"], "700.00")
+        self.assertEqual(send.call_args.kwargs["recipient"], "asha@example.com")
+        self.assertEqual(self._run()[0]["sent"], 0)                                   # not again
+
+        due_day = booking.due_date
+        self.assertEqual(self._run(today=due_day)[1].call_args.kwargs["context"]["stage"], "due")
+        late = self._run(today=due_day + timedelta(days=1))[1]
+        self.assertEqual(late.call_args.kwargs["context"]["stage"], "overdue")
+        self.assertEqual(self._run(today=due_day + timedelta(days=5))[0]["sent"], 0)   # once only
+
+    def test_one_email_per_run_marks_earlier_stages(self):
+        booking = self._booking(0)
+        result, send = self._run()
+        self.assertEqual(result["sent"], 1)
+        self.assertEqual(send.call_args.kwargs["context"]["stage"], "due")
+        booking.refresh_from_db()
+        self.assertIsNotNone(booking.reminder_before_sent_at)
+
+    def test_no_email_paid_or_cancelled_are_skipped(self):
+        self._booking(1, email="")
+        paid = self._booking(1)
+        services.take_cash_tender(order=paid.order, shift=self.shift, staff=self.staff, amount_applied=Decimal("700"))
+        cancelled = self._booking(1)
+        bookings.cancel_booking(booking=cancelled, staff=self.staff, reason="no show")
+        result, send = self._run()
+        self.assertEqual(result["sent"], 0)
+        self.assertEqual(result["skipped_no_email"], 1)
+        send.assert_not_called()
+
+    def test_switch_off(self):
+        self._booking(1)
+        AppSetting.objects.update_or_create(
+            key="booking_reminders_enabled", defaults={"value": "false", "value_type": "boolean"},
+        )
+        cache.clear()
+        result, send = self._run()
+        self.assertTrue(result.get("disabled"))
+        send.assert_not_called()
+
+    def test_email_renders(self):
+        from django.template.loader import render_to_string
+
+        html = render_to_string("emails/booking_balance_reminder.html", {
+            # The shared base template expects branding (send_branded_email_task supplies it).
+            "branding_logo_url": "https://aurorablings.com/logo.png", "logo_url": "https://aurorablings.com/logo.png",
+            "customer_name": "Asha", "order_number": "AB-1", "stage": "due", "due_date": "21 Dec 2026",
+            "grand_total": "1000.00", "amount_paid": "300.00", "balance_due": "700.00", "hamper_count": 1,
+        })
+        self.assertIn("Rs 700.00", html)
+        self.assertIn("due today", html)

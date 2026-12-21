@@ -153,6 +153,7 @@ class OrderListSerializer(serializers.ModelSerializer):
     class Meta:
         model  = Order
         fields = [
+            "requested_delivery_date",
             "booking",
             "id", "order_number", "status", "payment_status",
             "grand_total", "currency", "item_count",
@@ -226,6 +227,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     class Meta:
         model  = Order
         fields = [
+            "requested_delivery_date",
             "booking",
             "id", "order_number",
             "status", "payment_status", "payment_method", "payment_reference",
@@ -365,9 +367,12 @@ class OrderDetailSerializer(serializers.ModelSerializer):
 class PlaceOrderSerializer(serializers.Serializer):
     shipping_address = serializers.DictField(child=serializers.CharField())
     billing_address  = serializers.DictField(child=serializers.CharField(), required=False)
+    # Online only on the website — COD is refused by checkout_place_order.
     payment_method   = serializers.ChoiceField(
-        choices=PaymentMethod.choices, default=PaymentMethod.COD
+        choices=PaymentMethod.choices, default=PaymentMethod.RAZORPAY
     )
+    # Hamper orders: the customer's preferred delivery / pickup date.
+    delivery_date    = serializers.DateField(required=False, allow_null=True, default=None)
     shipping_cost    = serializers.DecimalField(max_digits=10, decimal_places=2, default="0")
     coupon_code      = serializers.CharField(required=False, allow_blank=True, default="")
     notes            = serializers.CharField(required=False, allow_blank=True, default="")

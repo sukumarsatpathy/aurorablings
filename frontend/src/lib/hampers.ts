@@ -33,3 +33,9 @@ export const groupByHamper = <T extends HamperLineLike>(items: T[], hampers: Ham
   const leftovers = items.filter((i) => i.hamper_id && !grouped.includes(i));
   return [...loose, ...grouped, ...leftovers];
 };
+
+/** "21 Dec 2026" from "2026-12-21" (date only, no timezone shift). */
+export const formatDateOnly = (iso: string | null | undefined): string =>
+  iso
+    ? new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+    : '';

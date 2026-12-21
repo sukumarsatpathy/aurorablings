@@ -431,6 +431,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "pricing.issue_occasion_coupons",
         "schedule": crontab(hour=8, minute=0),
     },
+    # POS advance bookings: balance-due reminder emails. 10:00 IST.
+    "pos-booking-reminders": {
+        "task": "pos.send_booking_reminders",
+        "schedule": crontab(hour=10, minute=0),
+    },
     # 11:00 IST — mid-morning, when people check personal email.
     "review-reminders": {
         "task": "reviews.send_post_delivery_review_reminders",

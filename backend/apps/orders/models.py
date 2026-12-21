@@ -315,6 +315,9 @@ class Order(models.Model):
     placed_at    = models.DateTimeField(null=True, blank=True)
     paid_at      = models.DateTimeField(null=True, blank=True)
     shipped_at   = models.DateTimeField(null=True, blank=True)
+    # The date the customer asked for, on website hamper orders. The exact
+    # delivery time is confirmed with them by call / WhatsApp before dispatch.
+    requested_delivery_date = models.DateField(null=True, blank=True, db_index=True)
     delivered_at = models.DateTimeField(null=True, blank=True)
     # Store pickup: when staff marked it ready to collect (customer notified).
     # Collection itself is delivered_at.

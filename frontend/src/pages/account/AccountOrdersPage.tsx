@@ -7,7 +7,7 @@ import { Card } from '@/components/ui/Card';
 import { useCurrency } from '@/hooks/useCurrency';
 import ordersService, { type CustomerOrderDetail, type CustomerOrderListRow } from '@/services/api/orders';
 import { extractData, extractRows, formatDateTime, formatStatus } from './accountUtils';
-import { groupByHamper, hamperLineLabel } from '@/lib/hampers';
+import { formatDateOnly, groupByHamper, hamperLineLabel } from '@/lib/hampers';
 
 const statusClass = (status: string) => {
   const value = status.toLowerCase();
@@ -165,6 +165,19 @@ export const AccountOrdersPage: React.FC = () => {
               <div>
                 <h2 className="text-xl font-bold text-[#517b4b]">{selectedOrder.order_number}</h2>
                 <p className="text-sm text-muted-foreground">Placed on {formatDateTime(selectedOrder.placed_at || selectedOrder.created_at)}</p>
+                {selectedOrder.requested_delivery_date ? (
+                  <p className="text-sm">
+                    🎁 Preferred {selectedOrder.fulfilment_type === 'pickup' ? 'pickup' : 'delivery'} date:{' '}
+                    <strong>{formatDateOnly(selectedOrder.requested_delivery_date)}</strong>
+                  </p>
+                ) : null}
+                {selectedOrder.booking && selectedOrder.booking.state !== 'cancelled' && Number(selectedOrder.booking.balance_due) > 0 ? (
+                  <p className="text-sm text-violet-900">
+                    Advance paid {formatCurrency(Number(selectedOrder.booking.amount_paid))} · balance{' '}
+                    <strong>{formatCurrency(Number(selectedOrder.booking.balance_due))}</strong> due on{' '}
+                    <strong>{formatDateOnly(selectedOrder.booking.due_date)}</strong> (pay at the store)
+                  </p>
+                ) : null}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Badge className={statusClass(selectedOrder.status)}>{formatStatus(selectedOrder.status)}</Badge>

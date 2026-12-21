@@ -15,6 +15,8 @@ export interface OrderBookingSummary {
 
 export interface AdminOrderListRow {
   booking?: OrderBookingSummary | null;
+  /** Website hamper orders: the customer's preferred delivery / pickup date. */
+  requested_delivery_date?: string | null;
   id: string;
   order_number: string;
   status: string;
@@ -130,6 +132,10 @@ export interface AdminOrderDetail extends AdminOrderListRow {
 }
 
 export interface CustomerOrderListRow {
+  /** Website hamper orders: preferred delivery / pickup date. */
+  requested_delivery_date?: string | null;
+  /** Counter advance bookings (balance due on a date). */
+  booking?: OrderBookingSummary | null;
   id: string;
   order_number: string;
   status: string;
@@ -286,6 +292,8 @@ const ordersService = {
     guest_checkout?: boolean;
     /** "ship" (default) or "pickup" (collect from the store). */
     fulfilment_type?: 'ship' | 'pickup';
+    /** Hamper orders: preferred delivery / pickup date (YYYY-MM-DD). */
+    delivery_date?: string;
     account?: {
       email: string;
       password: string;
