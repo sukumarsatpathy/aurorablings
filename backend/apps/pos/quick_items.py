@@ -108,6 +108,78 @@ def update_quick_item(*, item: POSQuickItem, staff=None, image=None, **changes) 
 
 
 # ─────────────────────────────────────────────────────────────
+#  Housekeeping: hide, delete, clean up
+# ─────────────────────────────────────────────────────────────
+
+def manage_queryset(*, status: str = "active", q: str = ""):
+    """Every quick item for the admin list, with how many were sold. status: active|hidden|all."""
+    from django.db.models import Count, Sum
+
+    qs = (
+        POSQuickItem.objects
+        .select_related("created_by")
+        .annotate(sold_lines=Count("sale_lines"), sold_units=Sum("sale_lines__quantity"))
+        .order_by("-created_at")
+    )
+    if status == "active":
+        qs = qs.filter(is_active=True)
+    elif status == "hidden":
+        qs = qs.filter(is_active=False)
+    if q:
+        qs = qs.filter(name__icontains=q.strip())
+    return qs
+
+
+def _delete_file(item: POSQuickItem) -> None:
+    if item.image:
+        try:
+            item.image.delete(save=False)
+        except Exception:
+            logger.warning("pos_quick_item_image_delete_failed", item_id=str(item.id), exc_info=True)
+
+
+@transaction.atomic
+def delete_quick_item(*, item: POSQuickItem, staff=None) -> None:
+    """
+    Remove a quick item that was never sold, photo included.
+
+    One that was ever on a sale can't be deleted — its sale lines point at it
+    and receipts / restocks read it — so it is hidden instead (refused here with
+    a message saying so).
+    """
+    item = POSQuickItem.objects.select_for_update().get(pk=item.pk)
+    if item.sale_lines.exists():
+        raise QuickItemError("This piece has been on a sale, so it can't be deleted — hide it instead.")
+    _delete_file(item)
+    item_id = str(item.id)
+    item.delete()
+    logger.info("pos_quick_item_deleted", item_id=item_id, staff=getattr(staff, "id", None))
+
+
+def unsold_older_than(days: int):
+    """Quick items never on any sale, added more than `days` ago."""
+    from datetime import timedelta
+
+    cutoff = timezone.now() - timedelta(days=max(0, int(days)))
+    return POSQuickItem.objects.filter(created_at__lt=cutoff, sale_lines__isnull=True)
+
+
+@transaction.atomic
+def delete_unsold(*, older_than_days: int, staff=None, dry_run: bool = False) -> int:
+    """Bulk clean-up: delete every never-sold quick item older than N days."""
+    items = list(unsold_older_than(older_than_days).select_for_update())
+    if dry_run:
+        return len(items)
+    for item in items:
+        _delete_file(item)
+    count = len(items)
+    POSQuickItem.objects.filter(pk__in=[i.pk for i in items]).delete()
+    logger.info("pos_quick_items_cleaned", count=count, older_than_days=older_than_days,
+                staff=getattr(staff, "id", None))
+    return count
+
+
+# ─────────────────────────────────────────────────────────────
 #  Selling
 # ─────────────────────────────────────────────────────────────
 

@@ -1082,6 +1082,59 @@ class QuickItemDetailView(APIView):
             return _bad(exc)
         return Response(QuickItemSerializer(item, context={"request": request}).data)
 
+    def delete(self, request, item_id):
+        """Delete a never-sold quick item (photo included). Sold ones must be hidden."""
+        from apps.pos import quick_items
+        from apps.pos.models import POSQuickItem
+
+        item = POSQuickItem.objects.filter(pk=item_id).first()
+        if item is None:
+            return _bad("Quick item not found.", status.HTTP_404_NOT_FOUND)
+        try:
+            quick_items.delete_quick_item(item=item, staff=request.user)
+        except quick_items.QuickItemError as exc:
+            return _bad(exc, status.HTTP_409_CONFLICT)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class QuickItemManageView(APIView):
+    """
+    GET /pos/quick-items/manage/?status=active|hidden|all&q= — every quick item
+    for Admin → Quick Items, with units sold and whether it can be deleted.
+    """
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+
+    def get(self, request):
+        from apps.pos import quick_items
+        from apps.pos.serializers import QuickItemManageSerializer
+
+        status_param = (request.query_params.get("status") or "active").strip().lower()
+        if status_param not in {"active", "hidden", "all"}:
+            return _bad("Unknown status.")
+        qs = quick_items.manage_queryset(status=status_param, q=request.query_params.get("q") or "")[:500]
+        return Response(QuickItemManageSerializer(qs, many=True, context={"request": request}).data)
+
+
+class QuickItemCleanupView(APIView):
+    """
+    POST /pos/quick-items/cleanup/ {older_than_days, dry_run}
+    Delete every never-sold quick item older than N days. dry_run only counts.
+    """
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+
+    def post(self, request):
+        from apps.pos import quick_items
+
+        try:
+            days = int(request.data.get("older_than_days", 30))
+        except (TypeError, ValueError):
+            return _bad("older_than_days must be a whole number.")
+        if days < 1:
+            return _bad("older_than_days must be at least 1.")
+        dry_run = str(request.data.get("dry_run", "")).lower() in {"1", "true", "yes"}
+        count = quick_items.delete_unsold(older_than_days=days, staff=request.user, dry_run=dry_run)
+        return Response({"count": count, "older_than_days": days, "dry_run": dry_run})
+
 
 # ─────────────────────────────────────────────────────────────
 #  Expenses

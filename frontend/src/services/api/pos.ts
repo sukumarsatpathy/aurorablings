@@ -142,6 +142,12 @@ export interface QuickItem {
   created_at: string;
 }
 
+/** Admin → Quick Items row: adds units sold and whether it can be deleted (never sold). */
+export interface QuickItemAdminRow extends QuickItem {
+  sold_units: number;
+  can_delete: boolean;
+}
+
 /** Cart key for a quick item, so it can never collide with a variant id. */
 export const QUICK_PREFIX = 'quick:';
 
@@ -573,6 +579,35 @@ export const quickItemService = {
     if (payload.image) form.append('image', payload.image, 'photo.jpg');
     const { data } = await apiClient.post('/v1/pos/quick-items/', form, {
       headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return data;
+  },
+
+  // ── Housekeeping (Admin → Quick Items, and the till's hide button) ──
+  manage: async (params: { status?: 'active' | 'hidden' | 'all'; q?: string } = {}): Promise<QuickItemAdminRow[]> => {
+    const { data } = await apiClient.get('/v1/pos/quick-items/manage/', { params });
+    return data;
+  },
+
+  /** Name / price / count fixes, or hide (is_active: false) / un-hide. */
+  update: async (
+    id: string,
+    payload: Partial<{ name: string; price: string; quantity: number; is_active: boolean }>,
+  ): Promise<QuickItem> => {
+    const { data } = await apiClient.patch(`/v1/pos/quick-items/${id}/`, payload);
+    return data;
+  },
+
+  /** Only for a quick item that was never sold; sold ones must be hidden. */
+  remove: async (id: string): Promise<void> => {
+    await apiClient.delete(`/v1/pos/quick-items/${id}/`);
+  },
+
+  /** Delete every never-sold quick item older than N days (dryRun only counts). */
+  cleanup: async (olderThanDays: number, dryRun = false): Promise<{ count: number }> => {
+    const { data } = await apiClient.post('/v1/pos/quick-items/cleanup/', {
+      older_than_days: olderThanDays,
+      dry_run: dryRun,
     });
     return data;
   },

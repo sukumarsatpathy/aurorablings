@@ -278,6 +278,21 @@ class QuickItemSerializer(serializers.ModelSerializer):
         return getattr(obj.created_by, "email", "") if obj.created_by_id else ""
 
 
+class QuickItemManageSerializer(QuickItemSerializer):
+    """Admin list: adds how many were sold (0 = can be deleted)."""
+    sold_units = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
+
+    class Meta(QuickItemSerializer.Meta):
+        fields = QuickItemSerializer.Meta.fields + ["sold_units", "can_delete"]
+
+    def get_sold_units(self, obj):
+        return int(getattr(obj, "sold_units", 0) or 0)
+
+    def get_can_delete(self, obj):
+        return int(getattr(obj, "sold_lines", 0) or 0) == 0
+
+
 # ─────────────────────────────────────────────────────────────
 #  Expenses
 # ─────────────────────────────────────────────────────────────

@@ -44,6 +44,17 @@ export function CatalogueGrid({ onAdd, inCart, onScanCode, onOpenCamera, onQuick
   const [error, setError] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
 
+  const hideQuick = async (row: CatalogueRow) => {
+    if (!row.quick_item_id) return;
+    if (!window.confirm(`Hide "${row.product_name}" from the till? You can bring it back from Admin → Quick Items.`)) return;
+    try {
+      await quickItemService.update(row.quick_item_id, { is_active: false });
+      setRows((current) => current.filter((r) => r.variant_id !== row.variant_id));
+    } catch {
+      setError('Could not hide that quick item — check the connection.');
+    }
+  };
+
   useEffect(() => {
     searchRef.current?.focus();
   }, []);
@@ -149,12 +160,29 @@ export function CatalogueGrid({ onAdd, inCart, onScanCode, onOpenCamera, onQuick
           const soldOut = left <= 0;
 
           return (
+            <div key={row.variant_id} className="relative flex">
+            {/*
+              A quick item added by mistake (or never sold) can be hidden from
+              here. Hidden, not deleted: it stays on any past sale and can be
+              brought back from Admin → Quick Items. Not offered while it's in
+              the cart.
+            */}
+            {row.quick_item_id && !taken && (
+              <button
+                type="button"
+                title="Hide this quick item from the till"
+                aria-label={`Hide ${row.product_name}`}
+                onClick={() => void hideQuick(row)}
+                className="absolute right-1.5 top-1.5 z-10 rounded-full border border-border bg-card/90 px-2 py-0.5 text-[10px] font-semibold text-muted-foreground shadow-sm hover:text-destructive"
+              >
+                hide
+              </button>
+            )}
             <button
-              key={row.variant_id}
               type="button"
               disabled={soldOut}
               onClick={() => onAdd(row)}
-              className="flex flex-col gap-1 rounded-lg border border-border bg-card p-3 text-left transition hover:border-primary disabled:cursor-not-allowed disabled:opacity-45"
+              className="flex w-full flex-col gap-1 rounded-lg border border-border bg-card p-3 text-left transition hover:border-primary disabled:cursor-not-allowed disabled:opacity-45"
             >
               {/*
                 Staff pick by sight, not by SKU. A jewellery stall carries forty
@@ -216,6 +244,7 @@ export function CatalogueGrid({ onAdd, inCart, onScanCode, onOpenCamera, onQuick
                 </span>
               </span>
             </button>
+            </div>
           );
         })}
 

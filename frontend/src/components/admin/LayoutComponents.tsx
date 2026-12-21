@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, ShoppingBag, Box, RotateCcw, Settings, Search, BellRing, Bell, Tags, Sparkles, UserCog, LogOut, ChevronDown, MapPin, KeyRound, Check, X, TicketPercent, ClipboardList, HeartPulse, MoonStar, SunMedium, Warehouse, Monitor, FolderTree, MessageSquare, Users, Mail, Store, Wallet, Images, LayoutTemplate, Gift } from 'lucide-react';
+import { LayoutDashboard, ShoppingBag, Box, RotateCcw, Settings, Search, BellRing, Bell, Tags, Sparkles, UserCog, LogOut, ChevronDown, MapPin, KeyRound, Check, X, TicketPercent, ClipboardList, HeartPulse, MoonStar, SunMedium, Warehouse, Monitor, FolderTree, MessageSquare, Users, Mail, Store, Wallet, Images, LayoutTemplate, Gift, Camera } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
@@ -28,6 +28,7 @@ const NAV_ITEMS = [
   { path: '/admin/photo-orders', icon: Images, label: 'Photo Orders' },
   { path: '/admin/photo-products', icon: LayoutTemplate, label: 'Photo Templates & Book Designs' },
   { path: '/admin/expenses', icon: Wallet, label: 'Expenses' },
+  { path: '/admin/quick-items', icon: Camera, label: 'Quick Items' },
   { path: '/admin/customers', icon: Users, label: 'Users' },
   { path: '/admin/returns', icon: RotateCcw, label: 'Return Exchange' },
   { path: '/admin/coupons', icon: TicketPercent, label: 'Coupons' },

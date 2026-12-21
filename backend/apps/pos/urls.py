@@ -21,6 +21,8 @@ urlpatterns = [
     path("customers/<uuid:user_id>/occasions/",
                                           views.CustomerOccasionsView.as_view(), name="customer-occasions"),
     path("quick-items/",                  views.QuickItemListView.as_view(),     name="quick-items"),
+    path("quick-items/manage/",           views.QuickItemManageView.as_view(),   name="quick-items-manage"),
+    path("quick-items/cleanup/",          views.QuickItemCleanupView.as_view(),  name="quick-items-cleanup"),
     path("quick-items/<uuid:item_id>/",   views.QuickItemDetailView.as_view(),   name="quick-item-detail"),
     path("expenses/",                     views.ExpenseListView.as_view(),       name="expenses"),
     path("expenses/<uuid:expense_id>/void/", views.ExpenseVoidView.as_view(),    name="expense-void"),
