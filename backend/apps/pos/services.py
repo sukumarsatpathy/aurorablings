@@ -98,9 +98,12 @@ def open_part_paid_orders(shift: POSShift):
     These are the reason a shift close can be wrong while every individual number
     looks right, so the close surfaces them rather than silently absorbing them.
     """
+    # Booked sales are part-paid on purpose (advance now, balance later) and are
+    # tracked on the bookings list instead — including cancelled bookings, whose
+    # forfeited advance stays captured on a cancelled order.
     return Order.objects.filter(
         Q(pos_shift=shift) & Q(payment_status=PaymentStatus.PARTIALLY_PAID)
-    )
+    ).filter(pos_booking__isnull=True)
 
 
 @transaction.atomic
@@ -271,12 +274,30 @@ MIN_UPI_REFERENCE_LENGTH = 4
 MANUAL_UPI_PROVIDERS = {"paytm": "Paytm", "phonepe": "PhonePe"}
 
 
+def resolve_partial_amount(outstanding: Decimal, amount) -> Decimal:
+    """The amount to collect: `amount` if given (0 < amount <= outstanding), else the balance."""
+    if amount in (None, ""):
+        return outstanding
+    try:
+        value = Decimal(str(amount)).quantize(Decimal("0.01"))
+    except Exception:
+        raise ShiftError("Enter a valid amount.")
+    if value <= ZERO:
+        raise ShiftError("The amount must be more than zero.")
+    if value > outstanding:
+        raise ShiftError(f"The amount can't be more than the balance of {outstanding}.")
+    return value
+
+
 def normalise_upi_reference(reference: str) -> str:
     return "".join(ch for ch in str(reference or "") if ch.isalnum()).upper()
 
 
 @transaction.atomic
-def take_upi_tender(*, order: Order, shift: POSShift, staff, reference: str, provider: str = "paytm"):
+def take_upi_tender(
+    *, order: Order, shift: POSShift, staff, reference: str, provider: str = "paytm",
+    amount: Decimal | None = None,
+):
     """
     Record a UPI payment the customer made on one of the shop's own merchant
     UPI rails — the Paytm device (``provider="paytm"``, the default) or the
@@ -326,9 +347,12 @@ def take_upi_tender(*, order: Order, shift: POSShift, staff, reference: str, pro
                 f"UPI reference {ref} is already recorded on order {clash.order.order_number}."
             )
 
-    amount = tender_service.balance_due(order)
-    if amount <= ZERO:
+    outstanding = tender_service.balance_due(order)
+    if outstanding <= ZERO:
         raise ShiftError("This order is already fully paid.")
+    # An advance may be less than the balance; by default the whole balance,
+    # exactly as before.
+    amount = resolve_partial_amount(outstanding, amount)
 
     attach_to_counter(order=order, shift=shift, staff=staff)
 
@@ -460,6 +484,7 @@ def part_paid_orders(*, terminal=None, shift=None):
     qs = Order.objects.filter(
         payment_status=PaymentStatus.PARTIALLY_PAID,
         channel=SalesChannel.POS,
+        pos_booking__isnull=True,   # bookings have their own list
     ).select_related("pos_terminal", "pos_shift").order_by("-created_at")
 
     if shift is not None:
@@ -516,6 +541,8 @@ def shift_summary(shift: POSShift) -> dict:
         "manual_discounts": money(discounts["manual"]),
         "coupon_discounts": money(discounts["coupon"]),
         "part_paid_open": open_part_paid_orders(shift).count(),
+        # Advance bookings: booked on this shift, and booking money taken on it.
+        "bookings": _shift_bookings(shift),
         # Money spent during the shift. Cash expenses are already inside
         # cash_movements_net (each is a pay_out); UPI ones are listed for the
         # books and do not touch the drawer.
@@ -545,6 +572,11 @@ def shift_summary(shift: POSShift) -> dict:
             for t in tenders.filter(provider="phonepe").select_related("order", "collected_by").order_by("created_at")
         ],
     }
+
+
+def _shift_bookings(shift: POSShift) -> dict:
+    from apps.pos.bookings import shift_booking_summary
+    return shift_booking_summary(shift)
 
 
 def _shift_expenses(shift: POSShift, money) -> dict:

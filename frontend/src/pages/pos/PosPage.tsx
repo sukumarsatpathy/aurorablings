@@ -19,6 +19,7 @@ import { QuickAddDialog } from '@/components/pos/QuickAddDialog';
 import { CustomerPanel, type CounterCustomer } from '@/components/pos/CustomerPanel';
 import { ShiftGate } from '@/components/pos/ShiftGate';
 import { HamperTill } from '@/components/pos/HamperTill';
+import { BookingsDialog } from '@/components/pos/BookingsDialog';
 import { useBranding } from '@/hooks/useBranding';
 import { scanBeep, useBarcodeScanner } from '@/hooks/useBarcodeScanner';
 import { usePosCart } from '@/hooks/usePosCart';
@@ -79,6 +80,7 @@ export function PosPage() {
   const [catalogueRefresh, setCatalogueRefresh] = useState(0);
   const [expensesOpen, setExpensesOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
+  const [bookingsOpen, setBookingsOpen] = useState(false);
   // Phones show one panel at a time — products or the cart — with tabs to
   // switch. Stacking both in one fixed-height screen left the product panel
   // with no height once the on-screen keyboard opened, so the search box
@@ -421,6 +423,14 @@ export function PosPage() {
           </button>
           <button
             type="button"
+            onClick={() => setBookingsOpen(true)}
+            title="Advance bookings — collect a balance or cancel"
+            className="rounded-md border border-border px-2.5 py-1 text-[11px] font-semibold text-foreground"
+          >
+            Bookings
+          </button>
+          <button
+            type="button"
             onClick={() => setExpensesOpen(true)}
             title="Record money spent — cash from the drawer, or UPI"
             className="rounded-md border border-border px-2.5 py-1 text-[11px] font-semibold text-foreground"
@@ -440,6 +450,45 @@ export function PosPage() {
       </header>
 
       {ordersOpen && <PosOrdersDialog onClose={() => setOrdersOpen(false)} />}
+
+      {bookingsOpen && (
+        <BookingsDialog
+          onClose={() => setBookingsOpen(false)}
+          collectDisabledReason={
+            order
+              ? 'Finish the sale on screen first.'
+              : cart.entries.length || cart.hampers.length
+                ? 'Clear or finish the cart first — collecting a balance uses the payment screen.'
+                : ''
+          }
+          onCollect={(booking) => {
+            setBookingsOpen(false);
+            void (async () => {
+              try {
+                const state = await posService.paymentState(booking.order_id);
+                setOrder({
+                  order_id: booking.order_id,
+                  order_number: state.order_number,
+                  subtotal: state.subtotal,
+                  discount_amount: state.discount_amount,
+                  grand_total: state.grand_total,
+                  fulfilment_type: state.fulfilment_type || 'carry_away',
+                });
+                if (state.contact_phone || state.contact_name) {
+                  setCustomer({
+                    name: state.contact_name,
+                    phone: state.contact_phone,
+                    email: state.contact_email,
+                    createAccount: Boolean(state.contact_email),
+                  });
+                }
+              } catch {
+                setScanNotice({ kind: 'error', text: 'Could not open that booking — check the connection.', at: Date.now() });
+              }
+            })();
+          }}
+        />
+      )}
 
       {expensesOpen && (
         <ExpenseDialog

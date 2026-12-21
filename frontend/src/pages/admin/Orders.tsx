@@ -29,6 +29,7 @@ import customerService from '@/services/api/customers';
 import { useCurrency } from '@/hooks/useCurrency';
 import type { Customer, AddressData } from '@/types/customer';
 import { groupByHamper, hamperLineLabel } from '@/lib/hampers';
+import type { OrderBookingSummary } from '@/services/api/orders';
 
 const extractRows = (payload: any): any[] => {
   if (Array.isArray(payload?.data)) return payload.data;
@@ -168,6 +169,8 @@ export const Orders: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  // Advance bookings filter — server-side, since it needs the booking table.
+  const [bookingFilter, setBookingFilter] = useState<'' | 'open' | 'overdue' | 'cancelled' | 'all'>('');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingOrder, setEditingOrder] = useState<AdminOrderDetail | null>(null);
@@ -219,6 +222,7 @@ export const Orders: React.FC = () => {
       const response = await ordersService.listAdminOrders({
         search: searchTerm.trim() || undefined,
         status: statusFilter || undefined,
+        booking: bookingFilter || undefined,
       });
       const rows = extractRows(response) as AdminOrderListRow[];
       setOrders(rows);
@@ -270,7 +274,7 @@ export const Orders: React.FC = () => {
   useEffect(() => {
     loadOrders();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [bookingFilter]);
 
   useEffect(() => {
     if (!isModalOpen || editingOrder) return;
@@ -322,7 +326,12 @@ export const Orders: React.FC = () => {
       header: 'Order ID',
       accessorKey: 'order_number',
       className: 'font-bold',
-      cell: (item: AdminOrderListRow) => <span>#{item.order_number}</span>,
+      cell: (item: AdminOrderListRow) => (
+        <span className="flex flex-col">
+          <span>#{item.order_number}</span>
+          {item.booking ? <BookingBadge booking={item.booking} /> : null}
+        </span>
+      ),
     },
     {
       header: 'Customer',
@@ -949,6 +958,18 @@ export const Orders: React.FC = () => {
               <option key={s} value={s}>{toTitle(s)}</option>
             ))}
           </select>
+          <select
+            className="h-10 rounded-md border border-border/60 bg-white px-3 text-sm"
+            value={bookingFilter}
+            onChange={(e) => setBookingFilter(e.target.value as typeof bookingFilter)}
+            aria-label="Advance bookings"
+          >
+            <option value="">All orders</option>
+            <option value="open">Bookings · balance due</option>
+            <option value="overdue">Bookings · overdue</option>
+            <option value="cancelled">Bookings · cancelled</option>
+            <option value="all">All bookings</option>
+          </select>
         </div>
       </div>
 
@@ -1362,6 +1383,26 @@ export const Orders: React.FC = () => {
               <Input value={formData.notes} onChange={(e) => setFormData({ ...formData, notes: e.target.value })} />
             </div>
 
+            {editingOrder?.booking ? (
+              <div className="md:col-span-2 rounded-xl border border-violet-300 bg-violet-50 p-3 text-sm space-y-1">
+                <p className="text-xs font-bold uppercase text-violet-900">Advance booking</p>
+                <p>
+                  Advance {formatCurrency(Number(editingOrder.booking.advance_amount))} · paid{' '}
+                  {formatCurrency(Number(editingOrder.booking.amount_paid))} · balance{' '}
+                  <strong>{formatCurrency(Number(editingOrder.booking.balance_due))}</strong> · due{' '}
+                  <strong>{formatBookingDate(editingOrder.booking.due_date)}</strong> <BookingBadge booking={editingOrder.booking} />
+                </p>
+                {editingOrder.booking.note ? <p className="text-muted-foreground">Note: {editingOrder.booking.note}</p> : null}
+                {editingOrder.booking.cancelled_at ? (
+                  <p className="text-muted-foreground">Cancelled — advance kept. {editingOrder.booking.cancel_reason}</p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    The balance is collected at the POS (Bookings). Hand over or ship only once it is paid in full.
+                  </p>
+                )}
+              </div>
+            ) : null}
+
             {editingOrder?.items?.length ? (
               <div className="md:col-span-2 rounded-xl border border-border bg-muted/20 p-3 space-y-2">
                 <p className="text-xs font-bold uppercase text-muted-foreground">Order Items ({editingOrder.items.length})</p>
@@ -1735,3 +1776,26 @@ export const Orders: React.FC = () => {
     </div>
   );
 };
+
+
+const formatBookingDate = (iso: string) =>
+  new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+
+/** Small badge for an advance booking: due date and balance, red when overdue. */
+function BookingBadge({ booking }: { booking: OrderBookingSummary }) {
+  const tone =
+    booking.state === 'overdue'
+      ? 'bg-red-100 text-red-800'
+      : booking.state === 'cancelled'
+        ? 'bg-muted text-muted-foreground'
+        : booking.state === 'settled'
+          ? 'bg-emerald-100 text-emerald-800'
+          : 'bg-violet-100 text-violet-900';
+  const label =
+    booking.state === 'cancelled'
+      ? 'Booking cancelled'
+      : booking.state === 'settled'
+        ? 'Booking · paid'
+        : `Booking · due ${formatBookingDate(booking.due_date)} · ₹${Number(booking.balance_due).toLocaleString('en-IN')} left`;
+  return <span className={`mt-1 inline-block w-fit rounded-full px-2 py-0.5 text-[10px] font-semibold ${tone}`}>{label}</span>;
+}

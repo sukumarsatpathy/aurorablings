@@ -69,6 +69,7 @@ def get_all_orders(
     payment_status: str | None = None,
     user_id=None,
     search: str | None = None,
+    booking: str | None = None,
 ) -> QuerySet:
     """Admin-level order list with optional filters."""
     qs = (
@@ -83,6 +84,17 @@ def get_all_orders(
         qs = qs.filter(payment_status=payment_status)
     if user_id:
         qs = qs.filter(user_id=user_id)
+    if booking:
+        # Advance bookings: open (balance due), overdue, cancelled, or any.
+        from django.utils import timezone
+        b = booking.strip().lower()
+        qs = qs.filter(pos_booking__isnull=False).select_related("pos_booking")
+        if b in ("open", "overdue"):
+            qs = qs.filter(pos_booking__cancelled_at__isnull=True).exclude(payment_status="paid")
+            if b == "overdue":
+                qs = qs.filter(pos_booking__due_date__lt=timezone.localdate())
+        elif b == "cancelled":
+            qs = qs.filter(pos_booking__cancelled_at__isnull=False)
     if search:
         from django.db.models import Q
         qs = qs.filter(

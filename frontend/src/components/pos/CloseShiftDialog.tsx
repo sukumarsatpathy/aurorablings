@@ -151,6 +151,15 @@ export function CloseShiftDialog({ shiftId, onCancel, onClosed }: Props) {
               </details>
             )}
 
+            {summary.bookings && (summary.bookings.booked_count > 0 || Number(summary.bookings.booking_payments) > 0) && (
+              <p className="mt-3 rounded-lg bg-violet-500/10 px-3 py-2 text-xs text-violet-900">
+                Advance bookings: {summary.bookings.booked_count} booked this shift
+                {summary.bookings.booked_count > 0 ? ` (advances ${money(Number(summary.bookings.advances_booked))})` : ''} ·
+                booking money taken on this shift {money(Number(summary.bookings.booking_payments))} (already in the
+                totals above). Bookings don't block closing — their balances are collected on the due date.
+              </p>
+            )}
+
             {summary.part_paid_open > 0 && (
               <p className="mt-3 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-800">
                 {summary.part_paid_open} part-paid{' '}

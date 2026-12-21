@@ -152,6 +152,8 @@ class UpiTenderSerializer(serializers.Serializer):
     reference = serializers.CharField(max_length=40, trim_whitespace=True)
     # Which merchant device took it. Optional so older tills (Paytm only) keep working.
     provider = serializers.ChoiceField(choices=["paytm", "phonepe"], required=False, default="paytm")
+    # Only for an advance: less than the balance. Omitted = the whole balance.
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
 
 
 class VoidSaleSerializer(serializers.Serializer):
@@ -319,3 +321,13 @@ class ExpenseSerializer(serializers.ModelSerializer):
 
     def get_terminal(self, obj):
         return obj.shift.terminal.code if obj.shift_id else ""
+
+
+class BookOrderSerializer(serializers.Serializer):
+    shift = serializers.UUIDField(required=False, allow_null=True)
+    due_date = serializers.DateField()
+    note = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class CancelBookingSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=255)

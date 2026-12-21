@@ -368,3 +368,58 @@ class POSHandoffPhoto(models.Model):
 
     class Meta:
         ordering = ["created_at"]
+
+
+# ─────────────────────────────────────────────────────────────
+#  Advance bookings
+# ─────────────────────────────────────────────────────────────
+
+class POSBooking(models.Model):
+    """
+    A counter sale that is part-paid on purpose: an advance now, the balance on
+    a due date (typically a hamper made to order).
+
+    The order itself is an ordinary POS order and its money lives in the tender
+    ledger as always — this row only says "this part-payment is intended", so
+    the shift close stops treating it as an abandoned sale, and carries the due
+    date and note.
+
+    Rules (decided 2026-12-21):
+      * any advance up to the total; the due date is required;
+      * the goods are handed over / shipped only once the balance is paid;
+      * cancelling forfeits the advance — no refund. The order is cancelled and
+        its stock released, but the tenders stay captured.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    order = models.OneToOneField(
+        "orders.Order", on_delete=models.CASCADE, related_name="pos_booking",
+    )
+    due_date = models.DateField(db_index=True)
+    note = models.CharField(max_length=255, blank=True)
+    # What had been paid when the booking was made — the advance on the receipt.
+    advance_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    shift = models.ForeignKey(
+        POSShift, null=True, blank=True, on_delete=models.SET_NULL, related_name="bookings",
+    )
+    created_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    cancelled_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    cancel_reason = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        verbose_name = _("POS booking")
+        verbose_name_plural = _("POS bookings")
+        ordering = ["due_date", "created_at"]
+
+    @property
+    def is_cancelled(self) -> bool:
+        return self.cancelled_at is not None
+
+    def __str__(self):
+        return f"Booking {self.order.order_number} — due {self.due_date}"

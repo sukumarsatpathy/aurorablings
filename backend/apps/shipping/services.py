@@ -103,6 +103,12 @@ def approve_order_shipping(
             "This order was carried away from the counter; it has no shipment to approve."
         )
 
+    # An advance booking (or any part-paid sale) goes out only once the balance
+    # is paid — decided 2026-12-21.
+    from apps.orders.models import PaymentStatus
+    if order.payment_status == PaymentStatus.PARTIALLY_PAID:
+        raise ValidationError("This order still has a balance to collect. Collect it before shipping.")
+
     method = str(fulfillment_method or "").strip().lower()
     if method not in {FulfillmentMethod.LOCAL_DELIVERY, FulfillmentMethod.NIMBUSPOST, FulfillmentMethod.SHIPROCKET}:
         raise ValidationError("Invalid fulfillment method.")

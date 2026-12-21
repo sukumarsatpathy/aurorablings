@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { usePaymentPolling } from '@/hooks/usePaymentPolling';
-import posService, { UPI_PROVIDER_NAMES, type PaymentState, type PosOrder } from '@/services/api/pos';
+import posService, { UPI_PROVIDER_NAMES, type PaymentState, type PosBooking, type PosOrder } from '@/services/api/pos';
 
+import { AdvanceDialog } from './AdvanceDialog';
 import { CashTenderDialog } from './CashTenderDialog';
 import { DiscountDialog } from './DiscountDialog';
 import { ManualUpiDialog } from './ManualUpiDialog';
@@ -49,7 +50,11 @@ export function PaymentStage({
   onBack,
 }: Props) {
   const { state, refresh } = usePaymentPolling(order.order_id, true);
-  const [dialog, setDialog] = useState<'none' | 'cash' | 'split' | 'discount' | 'paytm' | 'phonepe'>('none');
+  const [dialog, setDialog] = useState<'none' | 'cash' | 'split' | 'discount' | 'paytm' | 'phonepe' | 'advance'>('none');
+  // A QR raised for an advance: the sale is booked once that payment lands.
+  const [pendingBooking, setPendingBooking] = useState<{ dueDate: string; note: string; paidBefore: number } | null>(null);
+  // Booked in this visit: show the advance receipt and finish the sale on screen.
+  const [justBooked, setJustBooked] = useState<PosBooking | null>(null);
   const [collection, setCollection] = useState<Collection | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -59,6 +64,44 @@ export function PaymentStage({
   const paid = state?.amount_paid ?? '0';
   const settled = Number(balance) <= 0;
   const partPaid = Number(paid) > 0 && !settled;
+  const booking = justBooked || state?.booking || null;
+  const isBooking = Boolean(booking && booking.state !== 'cancelled');
+
+  useEffect(() => {
+    if (!pendingBooking || !state) return;
+    if (Number(state.amount_paid) <= pendingBooking.paidBefore) return;
+    const pending = pendingBooking;
+    setPendingBooking(null);
+    setCollection(null);
+    posService
+      .bookOrder(order.order_id, { shift: shiftId, due_date: pending.dueDate, note: pending.note })
+      .then((b) => {
+        setJustBooked(b);
+        void refresh();
+      })
+      .catch((err: unknown) => {
+        const data = (err as { response?: { data?: { detail?: string; message?: string } } })?.response?.data;
+        setError(data?.detail || data?.message || 'The advance arrived but the booking failed — tap Take advance again to book.');
+      });
+  }, [pendingBooking, state, order.order_id, shiftId, refresh]);
+
+  const cancelBooking = async () => {
+    if (!booking) return;
+    const reason = window.prompt(
+      `Cancel booking ${booking.order_number}? The advance of ${money(booking.amount_paid)} is kept (not refunded) and the pieces go back on sale. Reason:`,
+    );
+    if (!reason) return;
+    setBusy(true);
+    try {
+      await posService.cancelBooking(booking.id, reason);
+      onVoided();
+    } catch (err) {
+      const data = (err as { response?: { data?: { detail?: string; message?: string } } })?.response?.data;
+      setError(data?.detail || data?.message || 'Could not cancel the booking.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   // Priced by the server; the tablet only renders. Before the first poll lands
   // we fall back to what order creation returned, so the card is never blank.
@@ -136,7 +179,7 @@ export function PaymentStage({
     <div className="mx-auto w-full max-w-lg p-6">
       <div className="rounded-xl border border-border bg-card p-5">
         <div className="flex items-center gap-3">
-          {!settled && !partPaid && (
+          {!settled && !partPaid && !isBooking && (
             <button
               type="button"
               disabled={busy}
@@ -239,7 +282,17 @@ export function PaymentStage({
           <span className="text-4xl font-semibold tabular-nums">{money(balance)}</span>
         </div>
 
-        {partPaid && (
+        {isBooking && booking && (
+          <div className="mt-3 rounded-lg bg-violet-500/10 px-3 py-2 text-sm text-violet-900">
+            <strong>Advance booking.</strong> Advance {money(booking.advance_amount)} · balance due on{' '}
+            <strong>{new Date(`${booking.due_date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</strong>
+            {booking.state === 'overdue' && <span className="ml-1 font-semibold text-red-700">(overdue)</span>}
+            {booking.note && <span className="block text-xs opacity-80">{booking.note}</span>}
+            <span className="block text-xs opacity-80">Hand over the pieces only once the balance is paid.</span>
+          </div>
+        )}
+
+        {partPaid && !isBooking && (
           <p className="mt-3 rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-800">
             <strong>Part paid.</strong> {money(paid)} of {money(total)} collected. Finish the
             balance, or void the sale — voiding refunds the cash from the drawer.
@@ -268,7 +321,20 @@ export function PaymentStage({
           </p>
         )}
 
-        {settled ? null : (
+        {justBooked && !settled && (
+          <p className="mt-3 rounded-lg bg-emerald-500/10 px-3 py-2 text-sm text-emerald-800">
+            Booked. Print the advance receipt for the customer, then tap Done — the sale is on the Bookings list
+            to collect the balance.
+          </p>
+        )}
+
+        {pendingBooking && (
+          <p className="mt-3 rounded-lg bg-sky-500/10 px-3 py-2 text-sm text-sky-900">
+            Waiting for the advance on the QR — the sale is booked as soon as it arrives.
+          </p>
+        )}
+
+        {settled || justBooked ? null : (
           <>
             {/*
               Three actions, none of them pre-chosen.
@@ -356,34 +422,79 @@ export function PaymentStage({
               </button>
             </div>
 
+            {!isBooking && (
+              <button
+                type="button"
+                disabled={busy}
+                className="mt-2 w-full rounded-lg border border-violet-400/60 bg-violet-500/5 px-3 py-2.5 text-sm font-semibold text-violet-900 disabled:opacity-50"
+                onClick={() => setDialog('advance')}
+              >
+                Take advance · book for later
+                <span className="block text-[10px] font-medium text-violet-800/80">
+                  part now, balance on a due date
+                </span>
+              </button>
+            )}
+
             <div className="mt-2 flex gap-2">
               <button
                 type="button"
-                disabled={partPaid}
+                disabled={partPaid || isBooking}
                 className="flex-1 rounded-lg border border-border px-3 py-2 text-xs font-semibold disabled:opacity-40"
                 onClick={() => setDialog('discount')}
               >
                 Manual discount
               </button>
-              <button
-                type="button"
-                className="flex-1 rounded-lg border border-dashed border-border px-3 py-2 text-xs font-semibold text-muted-foreground"
-                onClick={() => void voidSale()}
-              >
-                {partPaid ? 'Void & refund cash' : 'Void sale'}
-              </button>
+              {isBooking ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="flex-1 rounded-lg border border-dashed border-border px-3 py-2 text-xs font-semibold text-muted-foreground"
+                  onClick={() => void cancelBooking()}
+                >
+                  Cancel booking (advance kept)
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="flex-1 rounded-lg border border-dashed border-border px-3 py-2 text-xs font-semibold text-muted-foreground"
+                  onClick={() => void voidSale()}
+                >
+                  {partPaid ? 'Void & refund cash' : 'Void sale'}
+                </button>
+              )}
             </div>
           </>
         )}
       </div>
 
-      {settled && (
+      {(settled || justBooked) && (
         <ReceiptPanel
           orderId={order.order_id}
           orderNumber={order.order_number}
           state={state}
           customerPhone={customerPhone}
           onDone={onFinished}
+        />
+      )}
+
+      {dialog === 'advance' && (
+        <AdvanceDialog
+          orderId={order.order_id}
+          shiftId={shiftId}
+          balanceDue={String(balance)}
+          alreadyPaid={String(paid)}
+          onClose={() => setDialog('none')}
+          onBooked={(b) => {
+            setDialog('none');
+            setJustBooked(b);
+            void refresh();
+          }}
+          onQrRaised={(next, pending) => {
+            setDialog('none');
+            setPendingBooking({ ...pending, paidBefore: Number(paid) });
+            setCollection(next);
+          }}
         />
       )}
 

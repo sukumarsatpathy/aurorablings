@@ -59,6 +59,22 @@ function fulfilmentHtml(r: ReceiptData): string {
   }
 }
 
+function bookingHtml(r: ReceiptData): string {
+  const b = r.booking;
+  if (!b) return '';
+  if (b.cancelled) {
+    return ['<div class="rule"></div>', '<div class="center b">BOOKING CANCELLED - ADVANCE NOT REFUNDABLE</div>'].join('');
+  }
+  return [
+    '<div class="rule"></div>',
+    '<div class="center b">ADVANCE BOOKING</div>',
+    row('Advance paid', b.advance),
+    b.balance ? row('Balance due on', b.due_date, 'b') : row('Due date', b.due_date),
+    b.note ? `<div class="small wrap">Note: ${esc(b.note)}</div>` : '',
+    `<div class="small wrap">${esc(b.terms)}</div>`,
+  ].join('');
+}
+
 function photosHtml(r: ReceiptData): string {
   const p = r.photos;
   if (!p) return '';
@@ -136,6 +152,7 @@ function receiptBody(r: ReceiptData): string {
     <div class="rule2"></div>
     ${payments}
     ${r.balance_due ? row('Balance due', r.balance_due, 'b') : ''}
+    ${bookingHtml(r)}
     ${fulfilmentHtml(r)}
     ${photosHtml(r)}
     <div class="rule"></div>

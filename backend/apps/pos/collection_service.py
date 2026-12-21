@@ -80,7 +80,19 @@ def build_upi_uri(*, vpa: str, payee_name: str, amount: Decimal, note: str) -> s
     return f"upi://pay?{query}"
 
 
-def create_paytm_collection(*, order: Order, staff=None, shift=None) -> dict:
+def _collection_amount(order: Order, amount) -> Decimal:
+    """What this QR is for: the whole balance, or an advance no larger than it."""
+    outstanding = tender_service.balance_due(order)
+    if outstanding <= ZERO:
+        raise CollectionError("This order is already fully paid.")
+    from apps.pos.services import ShiftError, resolve_partial_amount
+    try:
+        return resolve_partial_amount(outstanding, amount)
+    except ShiftError as exc:
+        raise CollectionError(str(exc)) from exc
+
+
+def create_paytm_collection(*, order: Order, staff=None, shift=None, amount=None) -> dict:
     """
     Show the customer what to pay on the shop's Paytm merchant UPI.
 
@@ -96,9 +108,7 @@ def create_paytm_collection(*, order: Order, staff=None, shift=None) -> dict:
     """
     from apps.features.services import get_setting
 
-    outstanding = tender_service.balance_due(order)
-    if outstanding <= ZERO:
-        raise CollectionError("This order is already fully paid.")
+    outstanding = _collection_amount(order, amount)
 
     if shift is not None:
         from apps.pos.services import attach_to_counter
@@ -175,6 +185,7 @@ def create_upi_collection(
     staff=None,
     shift=None,
     close_by_minutes: int = 15,
+    amount=None,
 ) -> dict:
     """
     Raise a dynamic QR for whatever is still owed on this order.
@@ -185,11 +196,10 @@ def create_upi_collection(
     dead button. The response says which one came back so the UI can label it.
     """
     if counter_upi_provider() == PAYTM_PROVIDER:
-        return create_paytm_collection(order=order, staff=staff, shift=shift)
+        return create_paytm_collection(order=order, staff=staff, shift=shift, amount=amount)
 
-    outstanding = tender_service.balance_due(order)
-    if outstanding <= ZERO:
-        raise CollectionError("This order is already fully paid.")
+    # The balance by default; a smaller amount for an advance.
+    outstanding = _collection_amount(order, amount)
 
     try:
         provider = registry.get(PROVIDER)
@@ -358,6 +368,14 @@ def _public_invoice_url(order: Order) -> str:
         return ""
 
 
+def _booking(order: Order) -> dict | None:
+    booking = getattr(order, "pos_booking", None)
+    if booking is None:
+        return None
+    from apps.pos.bookings import serialise
+    return serialise(booking)
+
+
 def payment_state(*, order: Order) -> dict:
     """
     What the counter polls.
@@ -429,6 +447,8 @@ def payment_state(*, order: Order) -> dict:
         "invoice_url": _public_invoice_url(order),
         "amount_paid": str(tender_service.amount_paid(order)),
         "balance_due": str(tender_service.balance_due(order)),
+        # Set when the sale is an advance booking (advance now, balance later).
+        "booking": _booking(order),
         # Lets the counter word its prompts for the rail actually in use.
         "upi_provider": counter_upi_provider(),
         "tenders": [

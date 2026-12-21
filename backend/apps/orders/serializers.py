@@ -120,6 +120,26 @@ class OrderItemSerializer(serializers.ModelSerializer):
         return str(self._review_meta(obj)["review_eligibility_reason"] or "")
 
 
+def _booking_summary(order) -> dict | None:
+    """Advance booking info for admin lists/detail (None for ordinary orders)."""
+    booking = getattr(order, "pos_booking", None)
+    if booking is None:
+        return None
+    from apps.pos.bookings import booking_state
+    from apps.payments import tender_service
+    return {
+        "id": str(booking.id),
+        "state": booking_state(booking),
+        "due_date": booking.due_date.isoformat(),
+        "note": booking.note,
+        "advance_amount": str(booking.advance_amount),
+        "amount_paid": str(tender_service.amount_paid(order)),
+        "balance_due": str(tender_service.balance_due(order)),
+        "cancelled_at": booking.cancelled_at.isoformat() if booking.cancelled_at else None,
+        "cancel_reason": booking.cancel_reason,
+    }
+
+
 class OrderListSerializer(serializers.ModelSerializer):
     """Lightweight — used in list / my-orders views."""
     item_count = serializers.IntegerField(read_only=True)
@@ -128,9 +148,12 @@ class OrderListSerializer(serializers.ModelSerializer):
     customer_phone = serializers.SerializerMethodField()
     invoice_url = serializers.SerializerMethodField()
 
+    booking = serializers.SerializerMethodField()
+
     class Meta:
         model  = Order
         fields = [
+            "booking",
             "id", "order_number", "status", "payment_status",
             "grand_total", "currency", "item_count",
             "customer_name", "customer_email", "customer_phone",
@@ -142,6 +165,9 @@ class OrderListSerializer(serializers.ModelSerializer):
             "placed_at", "created_at", "invoice_url",
         ]
         read_only_fields = fields
+
+    def get_booking(self, obj):
+        return _booking_summary(obj)
 
     def get_customer_name(self, obj) -> str:
         if obj.user:
@@ -195,9 +221,12 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     # hamper_id); this groups them for display.
     hampers = serializers.SerializerMethodField()
 
+    booking = serializers.SerializerMethodField()
+
     class Meta:
         model  = Order
         fields = [
+            "booking",
             "id", "order_number",
             "status", "payment_status", "payment_method", "payment_reference",
             "photo_upload", "hampers",
@@ -219,6 +248,9 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             "cancelled_at", "created_at", "updated_at",
         ]
         read_only_fields = fields
+
+    def get_booking(self, obj):
+        return _booking_summary(obj)
 
     def get_hampers(self, obj) -> list[dict]:
         out = []

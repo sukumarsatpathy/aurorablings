@@ -262,6 +262,7 @@ class AdminOrderListView(APIView):
             payment_status=request.query_params.get("payment_status"),
             user_id=request.query_params.get("user_id"),
             search=request.query_params.get("search"),
+            booking=request.query_params.get("booking"),
         )
         serializer = OrderListSerializer(qs, many=True, context={"request": request})
         return success_response(

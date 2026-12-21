@@ -142,6 +142,22 @@ def _lines(order: Order) -> list[dict]:
     return rows
 
 
+def _booking(order: Order, balance) -> dict | None:
+    """Advance booking block: the receipt is the customer's proof of the advance."""
+    booking = getattr(order, "pos_booking", None)
+    if booking is None:
+        return None
+    return {
+        "due_date": booking.due_date.strftime("%d %b %Y"),
+        "advance": _money(booking.advance_amount),
+        "balance": _money(balance) if balance > ZERO else "",
+        "note": booking.note,
+        "cancelled": booking.is_cancelled,
+        "terms": "Advance is non-refundable. Balance payable on or before the due date; "
+                 "items are handed over once paid in full.",
+    }
+
+
 def _hampers(order: Order) -> list[dict]:
     return [
         {
@@ -331,6 +347,7 @@ def build_receipt(order: Order, *, copy_number: int | None = None) -> dict:
         "customer": _customer(order),
         "lines": lines,
         "hampers": _hampers(order),
+        "booking": _booking(order, balance),
         "item_count": len(lines),
         "quantity_total": sum(r["quantity"] for r in lines),
         "subtotal": _money(subtotal),

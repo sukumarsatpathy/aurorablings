@@ -66,6 +66,30 @@ export interface ShiftSummary {
   phonepe_upi?: Array<{ order_number: string; amount: string; reference: string; at: string; by: string }>;
   /** Money spent during the shift. Cash ones are already inside cash_movements_net. */
   expenses?: ExpenseTotals & { items: ShiftExpenseRow[] };
+  /** Advance bookings made on this shift, and booking money taken on it. */
+  bookings?: { booked_count: number; advances_booked: string; booking_payments: string };
+}
+
+/** An advance booking: part paid now, the balance on a due date. */
+export interface PosBooking {
+  id: string;
+  order_id: string;
+  order_number: string;
+  state: 'open' | 'overdue' | 'settled' | 'cancelled';
+  due_date: string;
+  note: string;
+  advance_amount: string;
+  grand_total: string;
+  amount_paid: string;
+  balance_due: string;
+  contact_name: string;
+  contact_phone: string;
+  fulfilment_type: string;
+  hamper_count: number;
+  created_at: string;
+  created_by: string;
+  cancelled_at: string | null;
+  cancel_reason: string;
 }
 
 export interface ExpenseTotals {
@@ -216,6 +240,8 @@ export interface PaymentState {
   }>;
   amount_paid: string;
   balance_due: string;
+  /** Set when the sale is an advance booking. */
+  booking?: PosBooking | null;
   /** Handed over at the counter, or sent by courier. */
   fulfilment_type?: 'carry_away' | 'ship' | 'pickup';
   shipping_address?: Record<string, unknown>;
@@ -447,10 +473,12 @@ const posService = {
     return data;
   },
 
-  upiCollection: async (orderId: string, shiftId: string, replaces?: string): Promise<UpiCollection> => {
+  /** `amount` only for an advance (less than the balance); omitted = the whole balance. */
+  upiCollection: async (orderId: string, shiftId: string, replaces?: string, amount?: string): Promise<UpiCollection> => {
     const { data } = await apiClient.post(`/v1/pos/orders/${orderId}/upi/`, {
       shift: shiftId,
       replaces,
+      ...(amount ? { amount } : {}),
     });
     return data;
   },
@@ -462,7 +490,7 @@ const posService = {
    */
   upiTender: async (
     shiftId: string,
-    payload: { order: string; reference: string; provider?: ManualUpiProvider },
+    payload: { order: string; reference: string; provider?: ManualUpiProvider; amount?: string },
   ) => {
     const { data } = await apiClient.post(`/v1/pos/shifts/${shiftId}/upi-tender/`, payload);
     return data as {
@@ -478,6 +506,22 @@ const posService = {
   paymentState: async (orderId: string): Promise<PaymentState> => {
     const { data } = await apiClient.get(`/v1/pos/orders/${orderId}/payment-state/`);
     return data;
+  },
+
+  // ── Advance bookings ────────────────────────────────────
+  bookOrder: async (orderId: string, payload: { shift?: string; due_date: string; note?: string }) => {
+    const { data } = await apiClient.post(`/v1/pos/orders/${orderId}/book/`, payload);
+    return data as PosBooking;
+  },
+
+  bookings: async (state: 'open' | 'overdue' | 'settled' | 'cancelled' | 'all' = 'open') => {
+    const { data } = await apiClient.get('/v1/pos/bookings/', { params: { state } });
+    return data as PosBooking[];
+  },
+
+  cancelBooking: async (bookingId: string, reason: string) => {
+    const { data } = await apiClient.post(`/v1/pos/bookings/${bookingId}/cancel/`, { reason });
+    return data as PosBooking;
   },
 
   partPaidOrders: async () => {
@@ -628,6 +672,15 @@ export interface ReceiptData {
   total: string;
   payments: ReceiptPayment[];
   balance_due: string;
+  /** Advance booking block, printed under the payments. */
+  booking?: {
+    due_date: string;
+    advance: string;
+    balance: string;
+    note: string;
+    cancelled: boolean;
+    terms: string;
+  } | null;
   fulfilment: ReceiptFulfilment;
   photos?: ReceiptPhotos | null;
   store: {

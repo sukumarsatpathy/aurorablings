@@ -385,6 +385,7 @@ class UpiTenderView(APIView):
                 staff=request.user,
                 reference=payload.validated_data["reference"],
                 provider=payload.validated_data.get("provider") or "paytm",
+                amount=payload.validated_data.get("amount"),
             )
         except (services.ShiftError, TenderError) as exc:
             return _bad(exc, status.HTTP_409_CONFLICT)
@@ -503,6 +504,8 @@ class UpiCollectionView(APIView):
         try:
             payload = collection_service.create_upi_collection(
                 order=order, staff=request.user, shift=shift,
+                # An advance: a QR for part of the balance. Omitted = the balance.
+                amount=request.data.get("amount") or None,
             )
         except collection_service.CollectionError as exc:
             return _bad(exc, status.HTTP_409_CONFLICT)
@@ -1453,3 +1456,78 @@ class SalesListView(APIView):
             "has_more": has_more,
             "results": rows,
         })
+
+
+# ─────────────────────────────────────────────────────────────
+#  Advance bookings
+#
+#  POST /pos/orders/{id}/book/        → mark a sale holding an advance as booked
+#  GET  /pos/bookings/?state=open     → open | overdue | settled | cancelled | all
+#  POST /pos/bookings/{id}/cancel/    → cancel; the advance is kept (no refund)
+# ─────────────────────────────────────────────────────────────
+
+class BookOrderView(APIView):
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+
+    def post(self, request, order_id):
+        from apps.pos import bookings
+        from .serializers import BookOrderSerializer
+
+        payload = BookOrderSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+        try:
+            order = Order.objects.get(pk=order_id)
+        except Order.DoesNotExist:
+            return _bad("Order not found.", status.HTTP_404_NOT_FOUND)
+        shift = None
+        if data.get("shift"):
+            shift = POSShift.objects.filter(pk=data["shift"], status=ShiftStatus.OPEN).first()
+            if shift is not None:
+                services.attach_to_counter(order=order, shift=shift, staff=request.user)
+                order.refresh_from_db()
+        try:
+            booking = bookings.book_order(
+                order=order, shift=shift, staff=request.user,
+                due_date=data["due_date"], note=data.get("note", ""),
+            )
+        except bookings.BookingError as exc:
+            return _bad(exc, status.HTTP_409_CONFLICT)
+        return Response(bookings.serialise(booking), status=status.HTTP_201_CREATED)
+
+
+class BookingListView(APIView):
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+
+    def get(self, request):
+        from apps.pos import bookings
+
+        state = (request.query_params.get("state") or "open").strip().lower()
+        if state not in {"open", "overdue", "settled", "cancelled", "all"}:
+            return _bad("Unknown booking state.")
+        return Response([bookings.serialise(b) for b in bookings.list_bookings(state=state)])
+
+
+class BookingCancelView(APIView):
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+
+    def post(self, request, booking_id):
+        from apps.pos import bookings
+        from .models import POSBooking
+        from .serializers import CancelBookingSerializer
+
+        payload = CancelBookingSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        try:
+            booking = POSBooking.objects.select_related("order").get(pk=booking_id)
+        except (POSBooking.DoesNotExist, ValueError):
+            return _bad("Booking not found.", status.HTTP_404_NOT_FOUND)
+        try:
+            booking = bookings.cancel_booking(
+                booking=booking, staff=request.user, reason=payload.validated_data["reason"],
+            )
+        except bookings.BookingError as exc:
+            return _bad(exc, status.HTTP_409_CONFLICT)
+        except Exception as exc:  # order state machine refused
+            return _bad(exc, status.HTTP_409_CONFLICT)
+        return Response(bookings.serialise(booking))

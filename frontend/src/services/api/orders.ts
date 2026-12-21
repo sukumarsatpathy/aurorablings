@@ -1,6 +1,20 @@
 import apiClient from './client';
 
+/** Advance booking (POS): part paid, balance due on a date. Null for ordinary orders. */
+export interface OrderBookingSummary {
+  id: string;
+  state: 'open' | 'overdue' | 'settled' | 'cancelled';
+  due_date: string;
+  note: string;
+  advance_amount: string;
+  amount_paid: string;
+  balance_due: string;
+  cancelled_at: string | null;
+  cancel_reason: string;
+}
+
 export interface AdminOrderListRow {
+  booking?: OrderBookingSummary | null;
   id: string;
   order_number: string;
   status: string;
@@ -306,6 +320,8 @@ const ordersService = {
     payment_status?: string;
     user_id?: string;
     search?: string;
+    /** Advance bookings only: open (balance due), overdue, cancelled, or all. */
+    booking?: 'open' | 'overdue' | 'cancelled' | 'all';
   }) => {
     const response = await apiClient.get('/v1/orders/admin/', { params });
     return response.data;
