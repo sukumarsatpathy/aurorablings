@@ -61,7 +61,149 @@ def discount_ceiling_pct() -> Decimal:
     return Decimal(str(getattr(settings, "POS_DISCOUNT_CEILING_PCT", DEFAULT_DISCOUNT_CEILING_PCT)))
 
 
+# ─────────────────────────────────────────────────────────────
+#  Price for this sale only (per line)
+#
+#  Staff can set a line's price on the bill — e.g. a display piece, a small
+#  defect, or the tag says something else. The catalogue price is unchanged.
+#  Same safeguard as the manual discount: a cut past the staff ceiling needs an
+#  admin logged in at the till, and a reason from the list is required. Not
+#  combined with a coupon (the coupon was priced against the list price).
+# ─────────────────────────────────────────────────────────────
+
+PRICE_OVERRIDE_REASONS = DISCOUNT_REASONS + ("price_correction",)
+
+
+def _extract_overrides(items: list[dict]) -> tuple[list[dict], dict]:
+    clean, overrides = [], {}
+    for row in items or []:
+        row = dict(row)
+        price = row.pop("price", None)
+        reason = row.pop("price_reason", "")
+        if price not in (None, "") and row.get("variant_id"):
+            overrides[str(row["variant_id"])] = {
+                "price": Decimal(str(price)).quantize(Decimal("0.01")),
+                "reason": str(reason or "").strip(),
+            }
+        clean.append(row)
+    return clean, overrides
+
+
+def _check_overrides(overrides: dict, *, staff, coupon_code: str = "") -> dict:
+    if not overrides:
+        return {}
+    from apps.catalog.models import ProductVariant
+
+    variants = ProductVariant.objects.in_bulk([vid for vid in overrides])
+    checked = {}
+    ceiling = discount_ceiling_pct()
+    is_admin = getattr(staff, "role", "") == "admin"
+    for vid, data in overrides.items():
+        variant = variants.get(vid) or next((v for k, v in variants.items() if str(k) == vid), None)
+        if variant is None:
+            continue   # the order pipeline refuses unknown variants itself
+        list_price = variant.effective_price
+        price = data["price"]
+        if price <= 0:
+            raise POSOrderError("A price must be more than zero.")
+        if price == list_price:
+            continue
+        if data["reason"] not in PRICE_OVERRIDE_REASONS:
+            raise POSOrderError(
+                f"Choose a reason for changing the price of {variant.sku}: {', '.join(PRICE_OVERRIDE_REASONS)}."
+            )
+        if price < list_price:
+            pct = ((list_price - price) / list_price * Decimal("100")).quantize(Decimal("0.01"))
+            if pct > ceiling and not is_admin:
+                raise POSOrderError(
+                    f"{variant.sku}: {pct}% off is over the {ceiling}% staff limit. An admin must set this price."
+                )
+        checked[vid] = {**data, "list_price": list_price}
+    if checked and (coupon_code or "").strip():
+        raise POSOrderError("A coupon can't be combined with a changed price. Remove one of them.")
+    return checked
+
+
+def _apply_overrides_to_order(order: Order, overrides: dict, *, staff) -> None:
+    """Set the overridden lines' prices, note them on the line, and re-total the sale."""
+    from apps.pos import quick_items
+
+    changed = False
+    for item in order.items.filter(hamper__isnull=True, variant_id__in=list(overrides)):
+        data = overrides.get(str(item.variant_id))
+        if not data:
+            continue
+        item.unit_price = data["price"]
+        item.line_total = (data["price"] * item.quantity).quantize(Decimal("0.01"))
+        snapshot = dict(item.product_snapshot or {})
+        snapshot["unit_price"] = str(data["price"])
+        snapshot["price_override"] = {
+            "list_price": str(data["list_price"]),
+            "price": str(data["price"]),
+            "reason": data["reason"],
+            "by": getattr(staff, "email", "") or "",
+        }
+        item.product_snapshot = snapshot
+        item.save(update_fields=["unit_price", "line_total", "product_snapshot"])
+        changed = True
+    if changed:
+        quick_items.reprice_order(order, payment_method=order.payment_method or PaymentMethod.UPI)
+        logger.info("pos_price_override_applied", order_id=str(order.id), lines=len(overrides),
+                    staff=getattr(staff, "id", None))
+
+
+def _apply_overrides_to_quote(priced: dict, overrides: dict, *, fulfilment_type: str) -> dict:
+    """Re-total a quote with the overridden prices, the way the sale will be."""
+    from apps.surcharge.services import SurchargeContext, calculate_surcharges
+
+    rows = []
+    for row in priced.get("items", []):
+        row = dict(row)
+        data = overrides.get(str(row.get("variant_id")))
+        if data and not row.get("hamper_id") and not row.get("quick_item_id"):
+            row["list_price"] = row.get("unit_price")
+            row["unit_price"] = data["price"]
+            row["line_total"] = (data["price"] * int(row.get("quantity") or 0)).quantize(Decimal("0.01"))
+            row["price_override"] = True
+        rows.append(row)
+    subtotal = sum((Decimal(str(r.get("line_total") or 0)) for r in rows), ZERO)
+    result = calculate_surcharges(SurchargeContext(subtotal=subtotal, payment_method=PaymentMethod.UPI))
+    shipping = result.shipping_total
+    grand_total = max(ZERO, result.grand_total)
+    if fulfilment_type != FulfilmentType.SHIP and shipping:
+        grand_total -= shipping
+        shipping = ZERO
+    return {
+        **priced,
+        "items": rows,
+        "subtotal": subtotal.quantize(Decimal("0.01")),
+        "discount_amount": result.discount_total,
+        "tax_amount": result.tax_total,
+        "shipping_cost": Decimal(shipping).quantize(Decimal("0.01")),
+        "grand_total": Decimal(grand_total).quantize(Decimal("0.01")),
+        "coupon": None,
+        "breakdown": result.as_dict().get("breakdown", []),
+    }
+
+
 def quote(
+    *,
+    items: list[dict],
+    hampers: list[dict] | None = None,
+    coupon_code: str = "",
+    fulfilment_type: str = FulfilmentType.CARRY_AWAY,
+    staff=None,
+) -> dict:
+    """Price a cart, applying any per-line price set for this sale (see price overrides)."""
+    items, overrides = _extract_overrides(items)
+    overrides = _check_overrides(overrides, staff=staff, coupon_code=coupon_code)
+    priced = _quote(items=items, hampers=hampers, coupon_code=coupon_code, fulfilment_type=fulfilment_type)
+    if overrides:
+        priced = _apply_overrides_to_quote(priced, overrides, fulfilment_type=fulfilment_type)
+    return priced
+
+
+def _quote(
     *,
     items: list[dict],
     hampers: list[dict] | None = None,
@@ -305,6 +447,8 @@ def create_pos_order(
     hampers = hampers or []
     if not items and not hampers:
         raise POSOrderError("A sale needs at least one item.")
+    items, overrides = _extract_overrides(items)
+    overrides = _check_overrides(overrides, staff=staff, coupon_code=coupon_code)
 
     if fulfilment_type not in (FulfilmentType.CARRY_AWAY, FulfilmentType.SHIP, FulfilmentType.PICKUP):
         raise POSOrderError("Choose carried away, ship, or collect later.")
@@ -361,6 +505,9 @@ def create_pos_order(
             notes=notes,
             changed_by=staff,
         )
+
+    if overrides:
+        _apply_overrides_to_order(order, overrides, staff=staff)
 
     order.contact_name = (contact_name or "").strip()
     order.contact_phone = (contact_phone or "").strip()

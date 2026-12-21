@@ -170,10 +170,17 @@ class POSLineItemSerializer(serializers.Serializer):
     # two ids is given per line; the price comes from the server either way.
     quick_item_id = serializers.UUIDField(required=False)
     quantity = serializers.IntegerField(min_value=1, max_value=999)
+    # Optional price for THIS sale only (catalogue lines). The server checks it
+    # against the staff discount ceiling; a reason is required.
+    price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"),
+                                     required=False, allow_null=True)
+    price_reason = serializers.CharField(max_length=40, required=False, allow_blank=True)
 
     def validate(self, attrs):
         if bool(attrs.get("variant_id")) == bool(attrs.get("quick_item_id")):
             raise serializers.ValidationError("Each line needs either variant_id or quick_item_id.")
+        if attrs.get("price") is not None and attrs.get("quick_item_id"):
+            raise serializers.ValidationError("Change a quick item's price by editing the quick item.")
         return attrs
 
 
@@ -346,3 +353,10 @@ class BookOrderSerializer(serializers.Serializer):
 
 class CancelBookingSerializer(serializers.Serializer):
     reason = serializers.CharField(max_length=255)
+
+
+class CatalogueEditSerializer(serializers.Serializer):
+    product_name = serializers.CharField(max_length=255, required=False)
+    price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"), required=False)
+    on_hand = serializers.IntegerField(min_value=0, max_value=99999, required=False)
+    stock_reason = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import type { CartEntry } from '@/hooks/usePosCart';
+import { entryPrice, type CartEntry } from '@/hooks/usePosCart';
 
 interface Props {
   entries: CartEntry[];
@@ -9,6 +9,8 @@ interface Props {
   busy?: boolean;
   onSetQuantity: (variantId: string, quantity: number) => void;
   onRemove: (variantId: string) => void;
+  /** Opens the line editor (price for this sale, switch variant, edit product). */
+  onEdit?: (variantId: string) => void;
   onCreateOrder: () => void;
   error?: string;
   /** Shown between the lines and the totals — the delivery choice lives here. */
@@ -41,6 +43,7 @@ export function CartPanel({
   busy,
   onSetQuantity,
   onRemove,
+  onEdit,
   onCreateOrder,
   error,
   beforeTotals,
@@ -70,7 +73,9 @@ export function CartPanel({
             Tap a piece to start a sale.
           </p>
         ) : (
-          entries.map(({ row, quantity }) => (
+          entries.map((entry) => {
+            const { row, quantity, priceOverride } = entry;
+            return (
             <div
               key={row.variant_id}
               className="grid grid-cols-[auto_1fr_auto] gap-x-3 border-b border-border/60 p-4"
@@ -93,7 +98,15 @@ export function CartPanel({
               <div>
                 <p className="text-sm font-semibold leading-tight">{row.product_name}</p>
                 <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-                  {row.sku} · {money(row.price)}
+                  {row.sku} ·{' '}
+                  {priceOverride ? (
+                    <>
+                      <span className="font-semibold text-violet-700">{money(priceOverride.price)}</span>{' '}
+                      <span className="line-through">{money(row.price)}</span>
+                    </>
+                  ) : (
+                    money(row.price)
+                  )}
                 </p>
                 <div className="mt-2 flex items-center gap-1">
                   <button
@@ -116,6 +129,15 @@ export function CartPanel({
                   >
                     +
                   </button>
+                  {onEdit && (
+                    <button
+                      type="button"
+                      className="ml-2 rounded-md border border-border px-2 py-0.5 text-[11px] font-semibold text-foreground"
+                      onClick={() => onEdit(row.variant_id)}
+                    >
+                      edit
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="ml-2 rounded-md border border-dashed border-border px-2 py-0.5 text-[11px] text-muted-foreground"
@@ -126,10 +148,11 @@ export function CartPanel({
                 </div>
               </div>
               <span className="self-center text-sm font-bold tabular-nums">
-                {money(Number(row.price) * quantity)}
+                {money(entryPrice(entry) * quantity)}
               </span>
             </div>
-          ))
+            );
+          })
         )}
       </div>
 

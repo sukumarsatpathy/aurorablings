@@ -20,6 +20,7 @@ import { CustomerPanel, type CounterCustomer } from '@/components/pos/CustomerPa
 import { ShiftGate } from '@/components/pos/ShiftGate';
 import { HamperTill } from '@/components/pos/HamperTill';
 import { BookingsDialog } from '@/components/pos/BookingsDialog';
+import { LineEditDialog } from '@/components/pos/LineEditDialog';
 import { useBranding } from '@/hooks/useBranding';
 import { scanBeep, useBarcodeScanner } from '@/hooks/useBarcodeScanner';
 import { usePosCart } from '@/hooks/usePosCart';
@@ -81,6 +82,17 @@ export function PosPage() {
   const [expensesOpen, setExpensesOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
   const [bookingsOpen, setBookingsOpen] = useState(false);
+  // The cart line being edited (price for this sale / switch variant / edit product).
+  const [editingVariantId, setEditingVariantId] = useState<string | null>(null);
+  const editingEntry = editingVariantId ? cart.entries.find((e) => e.row.variant_id === editingVariantId) || null : null;
+  // Admins may set a price past the staff limit; the server enforces it either way.
+  const isAdmin = (() => {
+    try {
+      return JSON.parse(localStorage.getItem('auth_user') || '{}')?.role === 'admin';
+    } catch {
+      return false;
+    }
+  })();
   // Phones show one panel at a time — products or the cart — with tabs to
   // switch. Stacking both in one fixed-height screen left the product panel
   // with no height once the on-screen keyboard opened, so the search box
@@ -451,6 +463,28 @@ export function PosPage() {
 
       {ordersOpen && <PosOrdersDialog onClose={() => setOrdersOpen(false)} />}
 
+      {editingEntry && !order && (
+        <LineEditDialog
+          entry={editingEntry}
+          isAdmin={isAdmin}
+          unitsInCart={inCart}
+          onClose={() => setEditingVariantId(null)}
+          onSetPrice={(override) => {
+            cart.setLinePrice(editingEntry.row.variant_id, override);
+            setOrderError('');
+          }}
+          onSwitch={(row) => {
+            cart.switchVariant(editingEntry.row.variant_id, row);
+            setScanNotice({ kind: 'ok', text: `Switched to ${[row.product_name, row.variant_name].filter(Boolean).join(' · ')}`, at: Date.now() });
+          }}
+          onProductSaved={(row) => {
+            cart.refreshRow(row);
+            setCatalogueRefresh((n) => n + 1);
+            setScanNotice({ kind: 'ok', text: `Saved ${row.product_name}`, at: Date.now() });
+          }}
+        />
+      )}
+
       {bookingsOpen && (
         <BookingsDialog
           onClose={() => setBookingsOpen(false)}
@@ -631,6 +665,7 @@ export function PosPage() {
           busy={creating}
           onSetQuantity={cart.setQuantity}
           onRemove={cart.remove}
+          onEdit={setEditingVariantId}
           onCreateOrder={() => void createSale()}
           error={orderError}
           hasHampers={cart.hampers.length > 0}

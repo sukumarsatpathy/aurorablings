@@ -13,7 +13,12 @@ import hamperService, { type HamperTemplate } from '@/services/api/hampers';
 export interface CartEntry {
   row: CatalogueRow;
   quantity: number;
+  /** A price for this sale only, with its reason. The catalogue price is unchanged. */
+  priceOverride?: { price: string; reason: string } | null;
 }
+
+/** What a loose line costs on this bill (override if set, else the row's price). */
+export const entryPrice = (e: CartEntry) => Number(e.priceOverride?.price ?? e.row.price);
 
 /** A hamper being rung up: a box design and the pieces packed into it. */
 export interface PosHamper {
@@ -74,7 +79,7 @@ const MAX_AGE_MS = 4 * 60 * 60 * 1000;
 interface Stored {
   savedAt: number;
   /** variant_id is the cart key: a variant id, or "quick:<id>" for a quick item. */
-  lines: Array<{ variant_id: string; quantity: number }>;
+  lines: Array<{ variant_id: string; quantity: number; price?: string; price_reason?: string }>;
   /** Absent in carts saved before hampers existed. */
   hampers?: Array<{ template_id: string; gift_message: string; lines: Array<{ variant_id: string; quantity: number }> }>;
 }
@@ -184,7 +189,11 @@ export function usePosCart() {
             continue;
           }
           if (capped < line.quantity) reduced += 1;
-          rebuilt.push({ row, quantity: capped });
+          rebuilt.push({
+            row,
+            quantity: capped,
+            priceOverride: line.price ? { price: line.price, reason: line.price_reason || '' } : null,
+          });
         }
 
         setEntries(rebuilt);
@@ -220,7 +229,11 @@ export function usePosCart() {
       }
       const payload: Stored = {
         savedAt: Date.now(),
-        lines: entries.map((e) => ({ variant_id: e.row.variant_id, quantity: e.quantity })),
+        lines: entries.map((e) => ({
+          variant_id: e.row.variant_id,
+          quantity: e.quantity,
+          ...(e.priceOverride ? { price: e.priceOverride.price, price_reason: e.priceOverride.reason } : {}),
+        })),
         hampers: hampers.map((h) => ({
           template_id: h.template.id,
           gift_message: h.giftMessage,
@@ -287,7 +300,7 @@ export function usePosCart() {
    */
   const replaceFromLines = useCallback(
     async (
-      lines: Array<{ variant_id?: string; quick_item_id?: string; quantity: number }>,
+      lines: Array<{ variant_id?: string; quick_item_id?: string; quantity: number; price?: string; price_reason?: string }>,
       serverHampers: Array<{ template_id: string | null; gift_message?: string; items: Array<{ variant_id: string; quantity: number }> }> = [],
     ) => {
       if (!lines.length && !serverHampers.length) return;
@@ -301,7 +314,13 @@ export function usePosCart() {
           const row = rows.find((r) => r.variant_id === key);
           if (!row) continue;
           const capped = row.track_inventory ? Math.min(line.quantity, row.stock) : line.quantity;
-          if (capped > 0) rebuilt.push({ row, quantity: capped });
+          if (capped > 0) {
+            rebuilt.push({
+              row,
+              quantity: capped,
+              priceOverride: line.price ? { price: line.price, reason: line.price_reason || '' } : null,
+            });
+          }
         }
         setEntries(rebuilt);
       } catch {
@@ -310,6 +329,50 @@ export function usePosCart() {
     },
     [],
   );
+
+  // ── line edits ────────────────────────────────────────────
+  /** Price for this sale only on a loose line; null clears it back to the list price. */
+  const setLinePrice = useCallback((variantId: string, override: { price: string; reason: string } | null) => {
+    setEntries((current) =>
+      current.map((e) => (e.row.variant_id === variantId ? { ...e, priceOverride: override } : e)),
+    );
+  }, []);
+
+  /**
+   * Swap a loose line to another variant of the same product (gold → silver).
+   * The quantity carries over, capped to the new variant's stock; a changed
+   * price does not (it was set for the other piece). Merges if the new variant
+   * is already on the bill.
+   */
+  const switchVariant = useCallback((fromVariantId: string, row: CatalogueRow) => {
+    setEntries((current) => {
+      const from = current.find((e) => e.row.variant_id === fromVariantId);
+      if (!from) return current;
+      const rest = current.filter((e) => e.row.variant_id !== fromVariantId);
+      const existing = rest.find((e) => e.row.variant_id === row.variant_id);
+      const wanted = from.quantity + (existing?.quantity || 0);
+      const capped = row.track_inventory ? Math.min(wanted, Math.max(0, row.stock)) : wanted;
+      if (capped <= 0) return rest;
+      if (existing) {
+        return rest.map((e) => (e.row.variant_id === row.variant_id ? { ...e, row, quantity: capped } : e));
+      }
+      const index = current.findIndex((e) => e.row.variant_id === fromVariantId);
+      const next = [...rest];
+      next.splice(index, 0, { row, quantity: capped, priceOverride: null });
+      return next;
+    });
+  }, []);
+
+  /** After the product was edited from the till: refresh its row everywhere on the bill. */
+  const refreshRow = useCallback((row: CatalogueRow) => {
+    setEntries((current) => current.map((e) => (e.row.variant_id === row.variant_id ? { ...e, row } : e)));
+    setHampers((current) =>
+      current.map((h) => ({
+        ...h,
+        entries: h.entries.map((e) => (e.row.variant_id === row.variant_id ? { ...e, row } : e)),
+      })),
+    );
+  }, []);
 
   // ── hampers ───────────────────────────────────────────────
   const addHamper = useCallback((template: HamperTemplate): string => {
@@ -415,7 +478,7 @@ export function usePosCart() {
   /** Indicative only — the server prices the sale. Box price + packed pieces count too. */
   const indicativeSubtotal = useMemo(
     () =>
-      entries.reduce((total, e) => total + Number(e.row.price) * e.quantity, 0) +
+      entries.reduce((total, e) => total + entryPrice(e) * e.quantity, 0) +
       hampers.reduce(
         (total, h) =>
           total + Number(h.template.box.price) + h.entries.reduce((n, e) => n + Number(e.row.price) * e.quantity, 0),
@@ -444,7 +507,11 @@ export function usePosCart() {
       entries.map((e) =>
         e.row.quick_item_id
           ? { quick_item_id: e.row.quick_item_id, quantity: e.quantity }
-          : { variant_id: e.row.variant_id, quantity: e.quantity },
+          : {
+              variant_id: e.row.variant_id,
+              quantity: e.quantity,
+              ...(e.priceOverride ? { price: e.priceOverride.price, price_reason: e.priceOverride.reason } : {}),
+            },
       ),
     [entries],
   );
@@ -452,6 +519,9 @@ export function usePosCart() {
   return {
     entries,
     lines,
+    setLinePrice,
+    switchVariant,
+    refreshRow,
     hampers,
     hamperLines,
     emptyHamper,

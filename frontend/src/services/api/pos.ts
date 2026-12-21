@@ -192,6 +192,10 @@ export interface CatalogueRow {
   needs_photos?: boolean;
   /** The product's category and its parents, nearest first — for hamper slots. */
   category_ids?: string[];
+  /** For "switch variant" on the cart. Absent on quick items. */
+  product_id?: string | null;
+  /** The catalogue's regular price (price above is the offer price when one runs). */
+  regular_price?: string;
 }
 
 /** A hamper rung up at the counter, as the server takes it. */
@@ -206,7 +210,23 @@ export interface CartLine {
   variant_id?: string;
   quick_item_id?: string;
   quantity: number;
+  /** A price for this sale only (catalogue lines). The server checks it. */
+  price?: string;
+  price_reason?: string;
 }
+
+/** Reasons for a changed price on a line — the same list the server accepts. */
+export const PRICE_REASONS = [
+  { value: 'display_piece', label: 'Display piece' },
+  { value: 'minor_defect', label: 'Minor defect' },
+  { value: 'bulk_purchase', label: 'Bulk purchase' },
+  { value: 'repeat_customer', label: 'Repeat customer' },
+  { value: 'price_match', label: 'Price match' },
+  { value: 'price_correction', label: 'Price correction (tag says otherwise)' },
+] as const;
+
+/** How far below the list price staff may go without an admin (server enforces). */
+export const STAFF_PRICE_CEILING_PCT = 10;
 
 export interface PosOrder {
   order_id: string;
@@ -234,7 +254,7 @@ export interface PaymentState {
   contact_phone: string;
   contact_email: string;
   /** The order's own lines — what "back to cart" refills from. */
-  items: Array<{ variant_id: string; quantity: number }>;
+  items: Array<{ variant_id: string; quantity: number; price?: string; price_reason?: string }>;
   /** Quick-item lines on the order (absent from older servers). */
   quick_items?: Array<{ quick_item_id: string; quantity: number }>;
   /** Hampers on the order, contents only (the template names the box). */
@@ -420,6 +440,21 @@ const posService = {
   catalogueByIds: async (ids: string[]): Promise<CatalogueRow[]> => {
     if (!ids.length) return [];
     const { data } = await apiClient.get('/v1/pos/catalogue/', { params: { ids: ids.join(',') } });
+    return data;
+  },
+
+  /** Every sellable variant of one product — the cart's "switch variant". */
+  catalogueByProduct: async (productId: string): Promise<CatalogueRow[]> => {
+    const { data } = await apiClient.get('/v1/pos/catalogue/', { params: { product: productId } });
+    return data;
+  },
+
+  /** Fix a product from the till: name, regular price, shelf count (with a reason). */
+  editCatalogue: async (
+    variantId: string,
+    payload: { product_name?: string; price?: string; on_hand?: number; stock_reason?: string },
+  ): Promise<CatalogueRow> => {
+    const { data } = await apiClient.patch(`/v1/pos/catalogue/${variantId}/`, payload);
     return data;
   },
 

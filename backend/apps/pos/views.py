@@ -14,6 +14,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import ProtectedError
 
 from apps.accounts.models import UserRole
@@ -52,7 +53,12 @@ def _sale_lines(validated_items) -> list[dict]:
         if i.get("quick_item_id"):
             lines.append({"quick_item_id": str(i["quick_item_id"]), "quantity": i["quantity"]})
         else:
-            lines.append({"variant_id": str(i["variant_id"]), "quantity": i["quantity"]})
+            line = {"variant_id": str(i["variant_id"]), "quantity": i["quantity"]}
+            if i.get("price") is not None:
+                # A price for this sale only — checked and applied by order_service.
+                line["price"] = str(i["price"])
+                line["price_reason"] = i.get("price_reason") or ""
+            lines.append(line)
     return lines
 
 
@@ -579,6 +585,7 @@ class POSQuoteView(APIView):
             return Response(order_service.quote(
                 items=items,
                 hampers=hampers,
+                staff=request.user,
                 coupon_code=payload.validated_data.get("coupon_code", ""),
                 fulfilment_type=payload.validated_data["fulfilment_type"],
             ))
@@ -771,6 +778,14 @@ class CatalogueSearchView(APIView):
         if ids:
             return Response(self._rows(variants.filter(id__in=ids[:100])))
 
+        # Every sellable variant of one product — the cart's "switch variant".
+        product_id = (request.query_params.get("product") or "").strip()
+        if product_id:
+            try:
+                return Response(self._rows(variants.filter(product_id=product_id).order_by("sku")[:100]))
+            except (ValueError, DjangoValidationError):
+                return _bad("Unknown product.")
+
         if query:
             match = (
                 Q(sku__icontains=query)
@@ -847,6 +862,9 @@ class CatalogueSearchView(APIView):
                 # The product's category and its parents — lets the till tell
                 # which hamper slot a scanned piece can go into.
                 "category_ids": _category_ids(v.product.category if v.product_id else None),
+                "product_id": str(v.product_id) if v.product_id else None,
+                # The regular price, when an offer is running (price above is the offer).
+                "regular_price": str(v.price),
             }
             for v in variants
         ]
@@ -1584,3 +1602,35 @@ class BookingCancelView(APIView):
         except Exception as exc:  # order state machine refused
             return _bad(exc, status.HTTP_409_CONFLICT)
         return Response(bookings.serialise(booking))
+
+
+# ─────────────────────────────────────────────────────────────
+#  Editing a catalogue product from the till
+# ─────────────────────────────────────────────────────────────
+
+class CatalogueEditView(APIView):
+    """
+    PATCH /pos/catalogue/{variant_id}/ {product_name?, price?, on_hand?, stock_reason?}
+
+    Fix a product from the counter: its name, its regular price (the website
+    shows the same price), or how many are on the shelf. Stock goes through the
+    inventory ledger as an adjustment with a reason — never a bare overwrite.
+    """
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+
+    def patch(self, request, variant_id):
+        from apps.pos import catalogue_edit
+        from .serializers import CatalogueEditSerializer
+
+        payload = CatalogueEditSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        try:
+            variant = catalogue_edit.edit_variant(
+                variant_id=variant_id, staff=request.user, **payload.validated_data,
+            )
+        except catalogue_edit.CatalogueEditError as exc:
+            return _bad(exc)
+        view = CatalogueSearchView()
+        view.request = request
+        rows = view._rows(CatalogueSearchView._sellable_variants().filter(pk=variant.pk))
+        return Response(rows[0] if rows else {})

@@ -31,6 +31,7 @@ urlpatterns = [
     path("orders/<uuid:order_id>/book/",   views.BookOrderView.as_view(),       name="order-book"),
     path("bookings/",                       views.BookingListView.as_view(),     name="booking-list"),
     path("bookings/<uuid:booking_id>/cancel/", views.BookingCancelView.as_view(), name="booking-cancel"),
+    path("catalogue/<uuid:variant_id>/",    views.CatalogueEditView.as_view(),   name="catalogue-edit"),
     path("quote/",                        views.POSQuoteView.as_view(),          name="quote"),
     path("orders/",                       views.POSOrderCreateView.as_view(),    name="order-create"),
     path("orders/part-paid/",             views.PartPaidOrderListView.as_view(), name="part-paid"),

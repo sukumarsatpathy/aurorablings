@@ -416,7 +416,15 @@ def payment_state(*, order: Order) -> dict:
         "fulfilment_type": order.fulfilment_type,
         "shipping_address": order.shipping_address or {},
         "items": [
-            {"variant_id": str(i.variant_id), "quantity": i.quantity}
+            {
+                "variant_id": str(i.variant_id), "quantity": i.quantity,
+                # A price set for this sale comes back with the line on "back to cart".
+                **(
+                    {"price": (i.product_snapshot or {})["price_override"]["price"],
+                     "price_reason": (i.product_snapshot or {})["price_override"].get("reason", "")}
+                    if (i.product_snapshot or {}).get("price_override") else {}
+                ),
+            }
             for i in order.items.all()
             if i.variant_id and not i.hamper_id
         ],
