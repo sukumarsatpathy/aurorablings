@@ -15,6 +15,12 @@ interface Props {
   beforeTotals?: ReactNode;
   /** Wording for the courier case, so the button says what will happen. */
   createLabel?: string;
+  /** Hamper controls and blocks, shown above the loose lines. */
+  hamperSection?: ReactNode;
+  /** True when the bill has hampers, so an empty loose list is not an empty sale. */
+  hasHampers?: boolean;
+  /** Why the sale can't be created yet (e.g. an empty hamper). */
+  blockReason?: string;
 }
 
 const money = (value: number | string) =>
@@ -39,7 +45,11 @@ export function CartPanel({
   error,
   beforeTotals,
   createLabel,
+  hamperSection,
+  hasHampers = false,
+  blockReason = '',
 }: Props) {
+  const isEmpty = entries.length === 0 && !hasHampers;
   return (
     <div className="flex h-full flex-col bg-muted/30">
       <div className="flex items-center justify-between border-b border-border p-4">
@@ -52,7 +62,8 @@ export function CartPanel({
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        {entries.length === 0 ? (
+        {hamperSection}
+        {isEmpty ? (
           <p className="p-12 text-center text-sm leading-relaxed text-muted-foreground">
             Cart is empty.
             <br />
@@ -122,7 +133,7 @@ export function CartPanel({
         )}
       </div>
 
-      {beforeTotals && entries.length > 0 && (
+      {beforeTotals && !isEmpty && (
         <div className="max-h-[55vh] shrink-0 overflow-y-auto">{beforeTotals}</div>
       )}
 
@@ -143,9 +154,13 @@ export function CartPanel({
           </p>
         )}
 
+        {blockReason && !isEmpty && (
+          <p className="mt-3 rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-700">{blockReason}</p>
+        )}
+
         <button
           type="button"
-          disabled={entries.length === 0 || busy}
+          disabled={isEmpty || busy || Boolean(blockReason)}
           onClick={onCreateOrder}
           className="mt-3 w-full rounded-lg bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-50"
         >

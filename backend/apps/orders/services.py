@@ -502,6 +502,7 @@ def delete_admin_order(*, order: Order) -> None:
 def calculate_admin_order_pricing(
     *,
     items: list[dict],
+    hampers: list[dict] | None = None,
     payment_method: str = PaymentMethod.COD,
     shipping_address: dict | None = None,
     coupon_code: str = "",
@@ -511,7 +512,7 @@ def calculate_admin_order_pricing(
     Calculate totals for admin-created orders using the same coupon and surcharge engines.
     Does not persist order data.
     """
-    temp_cart, cart_items = _build_temp_cart_from_items(items)
+    temp_cart, cart_items = _build_temp_cart_from_items(items, hampers)
     try:
         pricing = PricingService.calculate(
             cart=temp_cart,
@@ -564,8 +565,21 @@ def calculate_admin_order_pricing(
                     "quantity": ci.quantity,
                     "unit_price": ci.unit_price,
                     "line_total": ci.line_total,
+                    "hamper_id": str(ci.hamper_id) if ci.hamper_id else None,
+                    "hamper_slot_label": (
+                        (ci.hamper_slot.label or ci.hamper_slot.category.name) if ci.hamper_slot_id else ""
+                    ),
                 }
                 for ci in cart_items
+            ],
+            "hampers": [
+                {
+                    "id": str(h.id),
+                    "name": h.template.name,
+                    "gift_message": h.gift_message,
+                    "total": sum((ci.line_total for ci in cart_items if ci.hamper_id == h.id), Decimal("0")),
+                }
+                for h in temp_cart.hampers.select_related("template").order_by("created_at")
             ],
         }
     finally:
@@ -576,6 +590,7 @@ def calculate_admin_order_pricing(
 def create_admin_order_from_items(
     *,
     items: list[dict],
+    hampers: list[dict] | None = None,
     user=None,
     guest_email: str = "",
     shipping_address: dict | None = None,
@@ -590,7 +605,7 @@ def create_admin_order_from_items(
     """
     Persist an admin-created order by building a temporary cart and reusing place_order flow.
     """
-    temp_cart, _ = _build_temp_cart_from_items(items)
+    temp_cart, _ = _build_temp_cart_from_items(items, hampers)
     try:
         order = place_order(
             cart=temp_cart,
@@ -674,6 +689,7 @@ def place_order(
     # ── 3. Build Order (DRAFT) ────────────────────────────────
     items = list(cart.items.select_related(
         "variant__product__category",
+        "hamper_slot__category",
     ).prefetch_related("variant__attribute_values__attribute", "variant__product__media"))
 
     subtotal = sum(i.line_total for i in items)
@@ -750,6 +766,13 @@ def place_order(
     )
 
     # ── 4. Create OrderItems + reserve stock ──────────────────
+    # Hampers first, so each packed line can point at its OrderHamper.
+    order_hampers = _create_order_hampers(order=order, cart=cart)
+    # One reservation per variant per order is all the inventory service
+    # allows, and the same variant may be loose AND inside a hamper — so units
+    # are summed per variant and reserved once, after the lines are written.
+    units_to_reserve: dict = {}
+
     for cart_item in items:
         variant = cart_item.variant
         av_labels = " / ".join(av.value for av in variant.attribute_values.all())
@@ -769,6 +792,18 @@ def place_order(
             "weight_grams": variant.weight_grams,
             "image_url":    image_url,
         }
+        hamper_slot_label = ""
+        order_hamper = order_hampers.get(cart_item.hamper_id) if cart_item.hamper_id else None
+        if order_hamper is not None:
+            hamper_slot_label = (
+                (cart_item.hamper_slot.label or cart_item.hamper_slot.category.name)
+                if cart_item.hamper_slot_id else ""
+            )
+            product_snapshot["hamper"] = {
+                "name": order_hamper.template_snapshot.get("name", ""),
+                "role": "item" if cart_item.hamper_slot_id else "box",
+                "slot": hamper_slot_label,
+            }
 
         OrderItem.objects.create(
             order=order,
@@ -782,13 +817,17 @@ def place_order(
             compare_at_price=cart_item.compare_at_price,
             line_total=cart_item.line_total,
             warehouse=warehouse,
+            hamper=order_hamper,
+            hamper_slot_label=hamper_slot_label,
         )
+        units_to_reserve[variant.id] = units_to_reserve.get(variant.id, 0) + cart_item.quantity
 
-        # Reserve stock — raises InsufficientStockError if unavailable
+    # Reserve stock — raises InsufficientStockError if unavailable
+    for variant_id, quantity in units_to_reserve.items():
         reserve_stock(
-            variant_id=variant.id,
+            variant_id=variant_id,
             warehouse_id=warehouse.id if warehouse else None,
-            quantity=cart_item.quantity,
+            quantity=quantity,
             order_id=str(order.id),
             created_by=changed_by or user,
         )
@@ -1154,22 +1193,74 @@ def mark_partially_refunded(
 #  Private helpers
 # ─────────────────────────────────────────────────────────────
 
-def _build_temp_cart_from_items(items: list[dict]) -> tuple[Cart, list[CartItem]]:
-    if not items:
+def _create_order_hampers(*, order: Order, cart) -> dict:
+    """OrderHamper per CartHamper, with a snapshot of the box design. {cart_hamper_id: OrderHamper}."""
+    from .models import OrderHamper
+
+    created = {}
+    for hamper in (
+        cart.hampers
+        .select_related("template__box_variant")
+        .prefetch_related("template__slots__category")
+        .order_by("created_at")
+    ):
+        template = hamper.template
+        created[hamper.id] = OrderHamper.objects.create(
+            order=order,
+            template=template,
+            gift_message=hamper.gift_message,
+            template_snapshot={
+                "id": str(template.id),
+                "name": template.name,
+                "slug": template.slug,
+                "box_sku": template.box_variant.sku,
+                "slots": [
+                    {
+                        "category": slot.category.name,
+                        "label": slot.label or slot.category.name,
+                        "quantity": slot.quantity,
+                    }
+                    for slot in template.slots.all()
+                ],
+            },
+        )
+    return created
+
+
+def _build_temp_cart_from_items(items: list[dict], hampers: list[dict] | None = None) -> tuple[Cart, list[CartItem]]:
+    """
+    A throwaway cart for admin / POS orders.
+
+    `items` are loose lines, merged by variant exactly as before. `hampers`
+    ([{template_id, gift_message, items: [{variant_id, quantity}]}]) are built
+    as hamper groups and are NOT merged with loose lines — the same earring can
+    be sold loose and inside a hamper on one bill.
+    """
+    hampers = hampers or []
+    if not items and not hampers:
         raise ValidationError("At least one item is required.")
 
     merged: dict[str, int] = {}
-    for row in items:
+    for row in items or []:
         variant_id = str(row.get("variant_id", "")).strip()
         quantity = int(row.get("quantity", 0) or 0)
         if not variant_id or quantity < 1:
             raise ValidationError("Each order item must include variant_id and quantity >= 1.")
         merged[variant_id] = merged.get(variant_id, 0) + quantity
 
-    variant_ids = list(merged.keys())
+    hamper_variant_ids: list[str] = []
+    for hamper in hampers:
+        for row in hamper.get("items") or []:
+            variant_id = str(row.get("variant_id", "")).strip()
+            quantity = int(row.get("quantity", 0) or 0)
+            if not variant_id or quantity < 1:
+                raise ValidationError("Each hamper item must include variant_id and quantity >= 1.")
+            hamper_variant_ids.append(variant_id)
+
+    variant_ids = list(dict.fromkeys([*merged.keys(), *hamper_variant_ids]))
     variants = {
         str(v.id): v
-        for v in ProductVariant.objects.select_related("product__category").filter(
+        for v in ProductVariant.objects.select_related("product__category__parent").filter(
             id__in=variant_ids,
             is_active=True,
             product__is_active=True,
@@ -1199,6 +1290,29 @@ def _build_temp_cart_from_items(items: list[dict]) -> tuple[Cart, list[CartItem]
                 unit_price=variant.effective_price,
                 compare_at_price=variant.display_compare_at_price,
             )
+        )
+
+    if hampers:
+        from apps.cart import hampers as hamper_services
+        from apps.catalog import hampers as catalog_hampers
+
+        for hamper in hampers:
+            template = catalog_hampers.get_template(template_id=hamper.get("template_id"), active_only=True)
+            if template is None:
+                raise ValidationError("A hamper box on this sale is not available.")
+            contents = [
+                (variants[str(row["variant_id"]).strip()], int(row["quantity"]))
+                for row in hamper.get("items") or []
+            ]
+            hamper_services.build_hamper(
+                cart=temp_cart,
+                template=template,
+                contents=contents,
+                gift_message=hamper.get("gift_message", ""),
+            )
+        created_items = list(
+            temp_cart.items.select_related("variant__product__category", "hamper_slot__category")
+            .order_by("created_at")
         )
 
     return temp_cart, created_items

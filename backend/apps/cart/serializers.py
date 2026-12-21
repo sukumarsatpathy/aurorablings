@@ -75,3 +75,48 @@ class UpdateItemSerializer(serializers.Serializer):
 
 class MergeCartSerializer(serializers.Serializer):
     session_key = serializers.CharField(max_length=64)
+
+
+# ── Hampers ────────────────────────────────────────────────────
+
+class HamperPackLineSerializer(serializers.Serializer):
+    item_id  = serializers.UUIDField()
+    # Omitted / 0 = the whole loose line.
+    quantity = serializers.IntegerField(min_value=0, max_value=100, required=False, default=0)
+
+
+class HamperFitSerializer(serializers.Serializer):
+    template_id = serializers.UUIDField()
+    lines       = HamperPackLineSerializer(many=True, required=False, default=list)
+    # Check against a hamper already in the cart (its packed items count too).
+    hamper_id   = serializers.UUIDField(required=False, allow_null=True)
+
+
+class HamperAddSerializer(serializers.Serializer):
+    template_id  = serializers.UUIDField()
+    gift_message = serializers.CharField(max_length=300, required=False, allow_blank=True, default="")
+    pack         = HamperPackLineSerializer(many=True, required=False, default=list)
+    warehouse_id = serializers.UUIDField(required=False, allow_null=True)
+    coupon_code  = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class HamperPackSerializer(serializers.Serializer):
+    lines       = HamperPackLineSerializer(many=True)
+    coupon_code = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class HamperUnpackSerializer(serializers.Serializer):
+    # Omitted = unpack everything (the box stays in the cart).
+    item_ids    = serializers.ListField(child=serializers.UUIDField(), required=False, allow_null=True)
+    coupon_code = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class HamperSwapSerializer(serializers.Serializer):
+    template_id  = serializers.UUIDField()
+    warehouse_id = serializers.UUIDField(required=False, allow_null=True)
+    coupon_code  = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class HamperUpdateSerializer(serializers.Serializer):
+    gift_message = serializers.CharField(max_length=300, allow_blank=True)
+    coupon_code  = serializers.CharField(required=False, allow_blank=True, default="")

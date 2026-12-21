@@ -6,12 +6,66 @@ import posService, {
   quickItemToRow,
   type CartLine,
   type CatalogueRow,
+  type PosHamperLine,
 } from '@/services/api/pos';
+import hamperService, { type HamperTemplate } from '@/services/api/hampers';
 
 export interface CartEntry {
   row: CatalogueRow;
   quantity: number;
 }
+
+/** A hamper being rung up: a box design and the pieces packed into it. */
+export interface PosHamper {
+  key: string;
+  template: HamperTemplate;
+  giftMessage: string;
+  entries: CartEntry[];
+}
+
+export interface HamperSlotUse {
+  slotId: string;
+  label: string;
+  capacity: number;
+  used: number;
+}
+
+/**
+ * Place a hamper's pieces into its slots — most specific category first, the
+ * same rule the server applies. Returns slot use and how many units don't fit.
+ */
+export function hamperUsage(template: HamperTemplate, entries: CartEntry[]) {
+  const slots: HamperSlotUse[] = template.slots.map((s) => ({
+    slotId: s.id,
+    label: s.display_label,
+    capacity: s.quantity,
+    used: 0,
+  }));
+  const byCategory = new Map<string, number[]>();
+  template.slots.forEach((s, i) => {
+    byCategory.set(s.category_id, [...(byCategory.get(s.category_id) || []), i]);
+  });
+  let overflow = 0;
+  for (const { row, quantity } of entries) {
+    let left = quantity;
+    for (const categoryId of row.category_ids || []) {
+      for (const i of byCategory.get(categoryId) || []) {
+        const take = Math.min(left, slots[i].capacity - slots[i].used);
+        slots[i].used += take;
+        left -= take;
+      }
+      if (!left) break;
+    }
+    overflow += left;
+  }
+  const packed = slots.reduce((n, s) => n + s.used, 0);
+  return { slots, overflow, packed };
+}
+
+const newKey = () =>
+  typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
 const STORAGE_KEY = 'pos_cart_v1';
 /** A cart older than this is yesterday's, not an interrupted sale. */
@@ -21,6 +75,8 @@ interface Stored {
   savedAt: number;
   /** variant_id is the cart key: a variant id, or "quick:<id>" for a quick item. */
   lines: Array<{ variant_id: string; quantity: number }>;
+  /** Absent in carts saved before hampers existed. */
+  hampers?: Array<{ template_id: string; gift_message: string; lines: Array<{ variant_id: string; quantity: number }> }>;
 }
 
 /**
@@ -59,8 +115,30 @@ function lineKey(line: { variant_id?: string; quick_item_id?: string }): string 
  * The store is per-tab (sessionStorage): two tills open on one tablet should not
  * share a basket.
  */
+/** Hampers from saved / server lines, with today's templates and rows. */
+async function rebuildHampers(
+  stored: Array<{ template_id: string | null; gift_message?: string; items: Array<{ variant_id: string; quantity: number }> }>,
+  rows: CatalogueRow[],
+): Promise<PosHamper[]> {
+  if (!stored.length) return [];
+  const templates = await hamperService.list().catch(() => [] as HamperTemplate[]);
+  const out: PosHamper[] = [];
+  for (const h of stored) {
+    const template = templates.find((t) => t.id === h.template_id && t.is_active);
+    if (!template) continue;
+    const entries: CartEntry[] = [];
+    for (const line of h.items) {
+      const row = rows.find((r) => r.variant_id === line.variant_id);
+      if (row && line.quantity > 0) entries.push({ row, quantity: line.quantity });
+    }
+    out.push({ key: newKey(), template, giftMessage: h.gift_message || '', entries });
+  }
+  return out;
+}
+
 export function usePosCart() {
   const [entries, setEntries] = useState<CartEntry[]>([]);
+  const [hampers, setHampers] = useState<PosHamper[]>([]);
   const [restoring, setRestoring] = useState(true);
   const [restoreNote, setRestoreNote] = useState('');
 
@@ -74,13 +152,21 @@ export function usePosCart() {
         if (!raw) return;
 
         const stored: Stored = JSON.parse(raw);
-        if (!stored?.lines?.length || Date.now() - stored.savedAt > MAX_AGE_MS) {
+        if ((!stored?.lines?.length && !stored?.hampers?.length) || Date.now() - stored.savedAt > MAX_AGE_MS) {
           sessionStorage.removeItem(STORAGE_KEY);
           return;
         }
 
-        const rows = await fetchRows(stored.lines.map((l) => l.variant_id));
+        const hamperLines = (stored.hampers || []).flatMap((h) => h.lines);
+        const rows = await fetchRows([...stored.lines, ...hamperLines].map((l) => l.variant_id));
         if (!active) return;
+        if (stored.hampers?.length) {
+          const restored = await rebuildHampers(
+            stored.hampers.map((h) => ({ template_id: h.template_id, gift_message: h.gift_message, items: h.lines })),
+            rows,
+          );
+          if (active) setHampers(restored);
+        }
 
         const rebuilt: CartEntry[] = [];
         let dropped = 0;
@@ -128,30 +214,51 @@ export function usePosCart() {
   useEffect(() => {
     if (restoring) return;
     try {
-      if (!entries.length) {
+      if (!entries.length && !hampers.length) {
         sessionStorage.removeItem(STORAGE_KEY);
         return;
       }
       const payload: Stored = {
         savedAt: Date.now(),
         lines: entries.map((e) => ({ variant_id: e.row.variant_id, quantity: e.quantity })),
+        hampers: hampers.map((h) => ({
+          template_id: h.template.id,
+          gift_message: h.giftMessage,
+          lines: h.entries.map((e) => ({ variant_id: e.row.variant_id, quantity: e.quantity })),
+        })),
       };
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // A full or blocked store must never break a sale.
     }
-  }, [entries, restoring]);
+  }, [entries, hampers, restoring]);
+
+  /** Units of each variant across loose lines AND every hamper — they share stock. */
+  const unitsInCart = useMemo(() => {
+    const totals: Record<string, number> = {};
+    for (const e of entries) totals[e.row.variant_id] = (totals[e.row.variant_id] || 0) + e.quantity;
+    for (const h of hampers) {
+      for (const e of h.entries) totals[e.row.variant_id] = (totals[e.row.variant_id] || 0) + e.quantity;
+      const box = h.template.box.variant_id;
+      totals[box] = (totals[box] || 0) + 1;
+    }
+    return totals;
+  }, [entries, hampers]);
 
   const add = useCallback((row: CatalogueRow) => {
     setEntries((current) => {
       const existing = current.find((e) => e.row.variant_id === row.variant_id);
+      const packed = hampers.reduce(
+        (n, h) => n + h.entries.filter((e) => e.row.variant_id === row.variant_id).reduce((m, e) => m + e.quantity, 0),
+        0,
+      );
+      if (row.track_inventory && (existing?.quantity || 0) + packed >= row.stock) return current;
       if (!existing) return [...current, { row, quantity: 1 }];
-      if (row.track_inventory && existing.quantity >= row.stock) return current;
       return current.map((e) =>
         e.row.variant_id === row.variant_id ? { ...e, quantity: e.quantity + 1 } : e,
       );
     });
-  }, []);
+  }, [hampers]);
 
   const setQuantity = useCallback((variantId: string, quantity: number) => {
     setEntries((current) =>
@@ -179,10 +286,15 @@ export function usePosCart() {
    * they are on restore: nothing about a cart is ever trusted from elsewhere.
    */
   const replaceFromLines = useCallback(
-    async (lines: Array<{ variant_id?: string; quick_item_id?: string; quantity: number }>) => {
-      if (!lines.length) return;
+    async (
+      lines: Array<{ variant_id?: string; quick_item_id?: string; quantity: number }>,
+      serverHampers: Array<{ template_id: string | null; gift_message?: string; items: Array<{ variant_id: string; quantity: number }> }> = [],
+    ) => {
+      if (!lines.length && !serverHampers.length) return;
       try {
-        const rows = await fetchRows(lines.map(lineKey));
+        const hamperKeys = serverHampers.flatMap((h) => h.items.map((i) => i.variant_id));
+        const rows = await fetchRows([...lines.map(lineKey), ...hamperKeys]);
+        setHampers(await rebuildHampers(serverHampers, rows));
         const rebuilt: CartEntry[] = [];
         for (const line of lines) {
           const key = lineKey(line);
@@ -191,7 +303,7 @@ export function usePosCart() {
           const capped = row.track_inventory ? Math.min(line.quantity, row.stock) : line.quantity;
           if (capped > 0) rebuilt.push({ row, quantity: capped });
         }
-        if (rebuilt.length) setEntries(rebuilt);
+        setEntries(rebuilt);
       } catch {
         // The cart on screen is better than no cart. Staff can re-add.
       }
@@ -199,8 +311,92 @@ export function usePosCart() {
     [],
   );
 
+  // ── hampers ───────────────────────────────────────────────
+  const addHamper = useCallback((template: HamperTemplate): string => {
+    const key = newKey();
+    setHampers((current) => [...current, { key, template, giftMessage: '', entries: [] }]);
+    return key;
+  }, []);
+
+  const removeHamper = useCallback((key: string) => {
+    setHampers((current) => current.filter((h) => h.key !== key));
+  }, []);
+
+  const setHamperMessage = useCallback((key: string, giftMessage: string) => {
+    setHampers((current) => current.map((h) => (h.key === key ? { ...h, giftMessage } : h)));
+  }, []);
+
+  /**
+   * Put one unit of `row` into a hamper. Refused (with a reason staff can read
+   * out) when the box has no room for that kind of piece or stock is used up.
+   */
+  const addToHamper = useCallback(
+    (key: string, row: CatalogueRow): { ok: boolean; reason?: string } => {
+      const hamper = hampers.find((h) => h.key === key);
+      if (!hamper) return { ok: false, reason: 'That hamper is no longer on the bill.' };
+      if (row.quick_item_id) return { ok: false, reason: 'Quick items cannot go into a hamper.' };
+      if (row.track_inventory && (unitsInCart[row.variant_id] || 0) >= row.stock) {
+        return { ok: false, reason: `No more ${row.product_name} in stock.` };
+      }
+      const existing = hamper.entries.find((e) => e.row.variant_id === row.variant_id);
+      const next = existing
+        ? hamper.entries.map((e) => (e.row.variant_id === row.variant_id ? { ...e, quantity: e.quantity + 1 } : e))
+        : [...hamper.entries, { row, quantity: 1 }];
+      if (hamperUsage(hamper.template, next).overflow > 0) {
+        return { ok: false, reason: `No room for ${row.product_name} in the ${hamper.template.name}.` };
+      }
+      setHampers((current) => current.map((h) => (h.key === key ? { ...h, entries: next } : h)));
+      return { ok: true };
+    },
+    [hampers, unitsInCart],
+  );
+
+  const setHamperQuantity = useCallback((key: string, variantId: string, quantity: number) => {
+    setHampers((current) =>
+      current.map((h) => {
+        if (h.key !== key) return h;
+        const next = h.entries
+          .map((e) => (e.row.variant_id === variantId ? { ...e, quantity: Math.max(0, quantity) } : e))
+          .filter((e) => e.quantity > 0);
+        // Growing a line past the box's room is refused; shrinking always works.
+        return hamperUsage(h.template, next).overflow > 0 ? h : { ...h, entries: next };
+      }),
+    );
+  }, []);
+
+  /** Move loose pieces into a hamper, as many units as fit. Returns units moved. */
+  const packLoose = useCallback(
+    (key: string): number => {
+      const hamper = hampers.find((h) => h.key === key);
+      if (!hamper) return 0;
+      let packed = [...hamper.entries];
+      const loose = entries.map((e) => ({ ...e }));
+      let moved = 0;
+      for (const line of loose) {
+        if (line.row.quick_item_id) continue;
+        while (line.quantity > 0) {
+          const existing = packed.find((e) => e.row.variant_id === line.row.variant_id);
+          const trial = existing
+            ? packed.map((e) => (e.row.variant_id === line.row.variant_id ? { ...e, quantity: e.quantity + 1 } : e))
+            : [...packed, { row: line.row, quantity: 1 }];
+          if (hamperUsage(hamper.template, trial).overflow > 0) break;
+          packed = trial;
+          line.quantity -= 1;
+          moved += 1;
+        }
+      }
+      if (moved) {
+        setHampers((current) => current.map((h) => (h.key === key ? { ...h, entries: packed } : h)));
+        setEntries(loose.filter((e) => e.quantity > 0));
+      }
+      return moved;
+    },
+    [entries, hampers],
+  );
+
   const clear = useCallback(() => {
     setEntries([]);
+    setHampers([]);
     setRestoreNote('');
     try {
       sessionStorage.removeItem(STORAGE_KEY);
@@ -210,15 +406,37 @@ export function usePosCart() {
   }, []);
 
   const itemCount = useMemo(
-    () => entries.reduce((total, e) => total + e.quantity, 0),
-    [entries],
+    () =>
+      entries.reduce((total, e) => total + e.quantity, 0) +
+      hampers.reduce((total, h) => total + 1 + h.entries.reduce((n, e) => n + e.quantity, 0), 0),
+    [entries, hampers],
   );
 
-  /** Indicative only — the server prices the sale. */
+  /** Indicative only — the server prices the sale. Box price + packed pieces count too. */
   const indicativeSubtotal = useMemo(
-    () => entries.reduce((total, e) => total + Number(e.row.price) * e.quantity, 0),
-    [entries],
+    () =>
+      entries.reduce((total, e) => total + Number(e.row.price) * e.quantity, 0) +
+      hampers.reduce(
+        (total, h) =>
+          total + Number(h.template.box.price) + h.entries.reduce((n, e) => n + Number(e.row.price) * e.quantity, 0),
+        0,
+      ),
+    [entries, hampers],
   );
+
+  /** Hampers as the server takes them. */
+  const hamperLines = useMemo<PosHamperLine[]>(
+    () =>
+      hampers.map((h) => ({
+        template_id: h.template.id,
+        gift_message: h.giftMessage,
+        items: h.entries.map((e) => ({ variant_id: e.row.variant_id, quantity: e.quantity })),
+      })),
+    [hampers],
+  );
+
+  /** A hamper with nothing in it can't be sold — the server refuses it too. */
+  const emptyHamper = hampers.find((h) => h.entries.length === 0) || null;
 
   /** What is sent to the server: ids and quantities, never a price. */
   const lines = useMemo<CartLine[]>(
@@ -234,6 +452,16 @@ export function usePosCart() {
   return {
     entries,
     lines,
+    hampers,
+    hamperLines,
+    emptyHamper,
+    unitsInCart,
+    addHamper,
+    removeHamper,
+    setHamperMessage,
+    addToHamper,
+    setHamperQuantity,
+    packLoose,
     itemCount,
     indicativeSubtotal,
     restoring,

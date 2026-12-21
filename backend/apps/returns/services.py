@@ -83,7 +83,22 @@ def validate_return_eligibility(
       1. Order status must be in policy.eligible_order_statuses
       2. Request must be within the return/exchange window (delivered_at + max days)
       3. None of the items can be from non-returnable categories
+
+    Hamper items (box or contents) are never returnable or exchangeable —
+    checked first, so it holds even when no policy is configured.
     """
+    if item_ids:
+        from apps.orders.models import OrderItem
+        hamper_lines = list(
+            OrderItem.objects.filter(id__in=item_ids, hamper__isnull=False).values_list("product_name", flat=True)
+        )
+        if hamper_lines:
+            kind = "exchanged" if is_exchange else "returned"
+            raise ValidationError(
+                f"Hampers can't be {kind}: {', '.join(hamper_lines)}.",
+                code="hamper_not_returnable",
+            )
+
     policy = policy or get_active_policy()
     if not policy:
         return   # No policy → allow everything (permissive default)

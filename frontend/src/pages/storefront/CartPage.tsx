@@ -6,7 +6,8 @@ import { useCurrency } from '@/hooks/useCurrency';
 import { gsap, shouldAnimate } from '@/animations/gsapConfig';
 import { useSectionTransition } from '@/animations/useSectionTransition';
 import { useStagger } from '@/animations/useStagger';
-import cartService, { type CartCouponSummary } from '@/services/api/cart';
+import cartService, { type CartCouponSummary, type CartHamper } from '@/services/api/cart';
+import { HamperCartBlock } from '@/components/storefront/hampers/HamperCartBlock';
 import { useAddressAutoFill } from '@/hooks/useAddressAutoFill';
 import { AvailableCouponsPanel } from '@/components/storefront/coupons/AvailableCouponsPanel';
 import { FreeShippingProgress } from '@/components/storefront/FreeShippingProgress';
@@ -40,8 +41,13 @@ const mapCartItems = (payload: any): CartItem[] => {
   }));
 };
 
+const mapHampers = (payload: { data?: { hampers?: unknown } } | null | undefined): CartHamper[] =>
+  Array.isArray(payload?.data?.hampers) ? (payload.data.hampers as CartHamper[]) : [];
+
 export const CartPage: React.FC = () => {
   const [items, setItems] = useState<CartItem[]>([]);
+  const [hampers, setHampers] = useState<CartHamper[]>([]);
+  const [serverSubtotal, setServerSubtotal] = useState<number | null>(null);
   const [cartLoading, setCartLoading] = useState(true);
   const [couponOpen, setCouponOpen] = useState(false);
   const [couponCode, setCouponCode] = useState('');
@@ -98,6 +104,10 @@ export const CartPage: React.FC = () => {
 
   const syncCartPricing = (payload: any) => {
     const data = payload?.data || {};
+    // Hamper boxes and packed items are not in `items`; take them and the
+    // server's subtotal (which counts every line) from the same response.
+    setHampers(mapHampers(payload));
+    setServerSubtotal(data?.subtotal !== undefined && data?.subtotal !== null ? Number(data.subtotal) : null);
     const nextCode = String(data?.coupon_code || '').trim();
     setAppliedCouponCode(nextCode);
     setCouponCode((prev) => prev || nextCode);
@@ -111,6 +121,8 @@ export const CartPage: React.FC = () => {
       syncCartPricing(response);
     } catch {
       setItems([]);
+      setHampers([]);
+      setServerSubtotal(null);
       setAppliedCouponCode('');
       setDiscountAmount(0);
     } finally {
@@ -147,7 +159,22 @@ export const CartPage: React.FC = () => {
     };
   }, []);
 
-  const subtotal = useMemo(() => items.reduce((acc, item) => acc + item.price * item.quantity, 0), [items]);
+  const looseSubtotal = useMemo(() => items.reduce((acc, item) => acc + item.price * item.quantity, 0), [items]);
+  const hamperSubtotal = useMemo(() => hampers.reduce((acc, h) => acc + Number(h.total || 0), 0), [hampers]);
+  const subtotal = serverSubtotal ?? looseSubtotal + hamperSubtotal;
+  const hamperBlocker = hampers.find((h) => h.is_empty || h.is_over_capacity || !h.template.is_active);
+  const canCheckout = !hamperBlocker;
+  const lineCount = items.length + hampers.length;
+
+  // Any change made through a hamper block returns the full cart.
+  const applyCartResponse = (response: unknown) => {
+    if (!(response as { data?: unknown } | null)?.data) {
+      void loadCart();
+      return;
+    }
+    setItems(mapCartItems(response));
+    syncCartPricing(response);
+  };
   const total = Math.max(0, subtotal + shippingCharge + taxAmount - discountAmount);
 
   useEffect(() => {
@@ -158,7 +185,7 @@ export const CartPage: React.FC = () => {
   useEffect(() => {
     let isCancelled = false;
     const timer = window.setTimeout(async () => {
-      if (items.length === 0) {
+      if (items.length === 0 && hampers.length === 0) {
         setShippingCharge(0);
         setTaxAmount(0);
         setShippingError('');
@@ -198,7 +225,7 @@ export const CartPage: React.FC = () => {
       isCancelled = true;
       window.clearTimeout(timer);
     };
-  }, [items, shippingAddress.country, shippingAddress.state, shippingAddress.pincode]);
+  }, [items, hampers, shippingAddress.country, shippingAddress.state, shippingAddress.pincode]);
 
   const applyCoupon = async (codeOverride?: string) => {
     const normalized = (codeOverride || couponCode).trim().toUpperCase();
@@ -253,6 +280,7 @@ export const CartPage: React.FC = () => {
     try {
       const response = await cartService.updateItem(id, nextQuantity);
       setItems(mapCartItems(response));
+      syncCartPricing(response);
       window.dispatchEvent(new CustomEvent('aurora:cart-updated'));
     } catch {
       // keep previous state
@@ -269,6 +297,7 @@ export const CartPage: React.FC = () => {
       try {
         const response = await cartService.removeItem(id);
         setItems(mapCartItems(response));
+        syncCartPricing(response);
         window.dispatchEvent(new CustomEvent('aurora:cart-updated'));
       } catch {
         // keep previous state
@@ -302,7 +331,7 @@ export const CartPage: React.FC = () => {
     );
   }
 
-  if (items.length === 0) {
+  if (items.length === 0 && hampers.length === 0) {
     return (
       <div className="pt-36 pb-28 text-center">
         <div className="container mx-auto px-4 space-y-5">
@@ -480,17 +509,34 @@ export const CartPage: React.FC = () => {
                 </div>
               </div>
 
-              <Link to="/checkout" className="hidden md:block">
-                <Button className="h-12 w-full rounded-xl bg-primary text-primary-foreground hover:bg-primary/90">
-                  Check Out <ArrowRight size={16} />
-                </Button>
-              </Link>
+              {canCheckout ? (
+                <Link to="/checkout" className="hidden md:block">
+                  <Button className="h-12 w-full rounded-xl bg-primary text-primary-foreground hover:bg-primary/90">
+                    Check Out <ArrowRight size={16} />
+                  </Button>
+                </Link>
+              ) : (
+                <div className="hidden md:block space-y-2">
+                  <Button disabled className="h-12 w-full rounded-xl">
+                    Check Out <ArrowRight size={16} />
+                  </Button>
+                  <p className="text-xs text-red-600">Fix your {hamperBlocker?.template.name} first.</p>
+                </div>
+              )}
             </div>
           </aside>
 
           <section className="order-1 lg:col-span-8 space-y-4">
             <FreeShippingProgress subtotal={subtotal} threshold={freeShippingThreshold} />
-            <div ref={listRef} className="rounded-3xl border border-border bg-white/85 backdrop-blur-sm overflow-hidden">
+            {hampers.map((hamper) => (
+              <HamperCartBlock
+                key={hamper.id}
+                hamper={hamper}
+                hasLooseItems={items.length > 0}
+                onChange={applyCartResponse}
+              />
+            ))}
+            <div ref={listRef} className={`rounded-3xl border border-border bg-white/85 backdrop-blur-sm overflow-hidden ${items.length ? '' : 'hidden'}`}>
               <div className="md:hidden divide-y divide-border/70">
                 {items.map((item) => (
                   <article
@@ -626,14 +672,20 @@ export const CartPage: React.FC = () => {
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-white/95 px-4 py-3 shadow-[0_-10px_30px_rgba(15,23,42,0.08)] backdrop-blur md:hidden">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs text-muted-foreground">{items.length} item{items.length === 1 ? '' : 's'}</p>
+            <p className="text-xs text-muted-foreground">{lineCount} item{lineCount === 1 ? '' : 's'}</p>
             <p className="truncate text-base font-bold text-foreground">{formatCurrency(total)}</p>
           </div>
-          <Link to="/checkout" className="shrink-0">
-            <Button className="h-11 rounded-xl px-5 bg-primary text-primary-foreground hover:bg-primary/90">
-              Check Out <ArrowRight size={16} />
+          {canCheckout ? (
+            <Link to="/checkout" className="shrink-0">
+              <Button className="h-11 rounded-xl px-5 bg-primary text-primary-foreground hover:bg-primary/90">
+                Check Out <ArrowRight size={16} />
+              </Button>
+            </Link>
+          ) : (
+            <Button disabled className="h-11 shrink-0 rounded-xl px-5">
+              Fix hamper first
             </Button>
-          </Link>
+          )}
         </div>
       </div>
     </div>

@@ -28,6 +28,7 @@ import inventoryService from '@/services/api/inventory';
 import customerService from '@/services/api/customers';
 import { useCurrency } from '@/hooks/useCurrency';
 import type { Customer, AddressData } from '@/types/customer';
+import { groupByHamper, hamperLineLabel } from '@/lib/hampers';
 
 const extractRows = (payload: any): any[] => {
   if (Array.isArray(payload?.data)) return payload.data;
@@ -1364,18 +1365,30 @@ export const Orders: React.FC = () => {
             {editingOrder?.items?.length ? (
               <div className="md:col-span-2 rounded-xl border border-border bg-muted/20 p-3 space-y-2">
                 <p className="text-xs font-bold uppercase text-muted-foreground">Order Items ({editingOrder.items.length})</p>
-                {editingOrder.items.map((item) => (
-                  <div key={item.id} className="flex items-center justify-between gap-3 text-xs border-b border-border/60 pb-2 last:border-0 last:pb-0">
+                {groupByHamper(editingOrder.items, editingOrder.hampers).map((item) => (
+                  <div key={item.id} className={`flex items-center justify-between gap-3 text-xs border-b border-border/60 pb-2 last:border-0 last:pb-0 ${item.hamper_slot_label ? 'pl-4' : ''}`}>
                     <div className="flex items-center gap-3">
                       <img
                         src={item.product_image || 'https://placehold.co/80x80/f3f4f6/6b7280?text=Product'}
                         alt={item.product_name}
                         className="h-10 w-10 rounded-md border border-border/70 object-cover"
                       />
-                      <span>{item.product_name} ({item.sku}) × {item.quantity}</span>
+                      <span>
+                        {hamperLineLabel(item, editingOrder.hampers) ? (
+                          <span className="block font-semibold text-primary">{hamperLineLabel(item, editingOrder.hampers)}</span>
+                        ) : null}
+                        {item.product_name} ({item.sku}) × {item.quantity}
+                      </span>
                     </div>
                     <span className="font-semibold">{formatCurrency(Number(item.line_total || 0))}</span>
                   </div>
+                ))}
+                {(editingOrder.hampers || []).map((h) => (
+                  <p key={h.id} className="text-xs text-muted-foreground">
+                    🎁 {h.name}: {h.item_count} item{h.item_count === 1 ? '' : 's'}
+                    {h.gift_message ? <> · Gift message: <span className="italic">“{h.gift_message}”</span></> : ' · no gift message'}
+                    {' '}· non-returnable
+                  </p>
                 ))}
               </div>
             ) : null}

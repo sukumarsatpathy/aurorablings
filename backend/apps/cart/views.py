@@ -71,6 +71,12 @@ def _cart_response(cart, request=None, message=None, coupon_code: str = ""):
         request=request,
     )
     totals = pricing["cart_totals"]
+    # `items` stays the loose lines only, so a page that knows nothing about
+    # hampers never shows (or lets someone edit) a packed line on its own.
+    # Totals above already include every line, hampers too.
+    from .selectors import serialise_hampers
+    loose_items = [row for row in totals["items"] if not row.get("hamper_id")]
+    hampers = serialise_hampers(cart, totals["items"])
     return success_response(
         data={
             "cart_id":         str(cart.id),
@@ -93,7 +99,8 @@ def _cart_response(cart, request=None, message=None, coupon_code: str = ""):
                 }
                 if pricing["coupon"] else None
             ),
-            "items":           totals["items"],
+            "items":           loose_items,
+            "hampers":         hampers,
         },
         message=message,
         request_id=getattr(request, "request_id", None),
@@ -166,6 +173,7 @@ class CartView(APIView):
                     "coupon_code": coupon_code or None,
                     "coupon": None,
                     "items": [],
+                    "hampers": [],
                 },
                 request_id=getattr(request, "request_id", None),
             )
@@ -392,3 +400,185 @@ class CartCouponListView(APIView):
             },
             request_id=getattr(request, "request_id", None),
         )
+
+
+# ─────────────────────────────────────────────────────────────
+#  Hampers
+#
+#  POST   /cart/hampers/fit/              → will these items fit this box? (no writes)
+#  POST   /cart/hampers/                  → add a box (+ pack ticked items)
+#  PATCH  /cart/hampers/{id}/             → gift message
+#  DELETE /cart/hampers/{id}/             → remove box; items go back loose
+#  POST   /cart/hampers/{id}/pack/        → loose items → hamper
+#  POST   /cart/hampers/{id}/unpack/      → hamper items → loose
+#  POST   /cart/hampers/{id}/box/         → change box (upgrade / downgrade)
+#
+#  Adding, packing and changing boxes need hampers switched on
+#  (AppSetting hampers_enabled). Removing / unpacking always work, so a cart
+#  is never stuck with a hamper after the switch is turned off.
+# ─────────────────────────────────────────────────────────────
+
+def _require_hampers_enabled():
+    from apps.catalog.hampers import hampers_enabled
+    if not hampers_enabled():
+        raise CoreValidationError("Hampers are not available right now.", code="hampers_disabled")
+
+
+def _require_cart(request):
+    cart = _resolve_cart(request)
+    if not cart:
+        raise NotFoundError("No active cart.")
+    return cart
+
+
+class CartHamperFitView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        from apps.catalog.hampers import get_template
+        from .hampers import _as_contents, _contents, _get_hamper, fit, suggest_template
+        from .models import CartItem
+        from .serializers import HamperFitSerializer
+
+        _require_hampers_enabled()
+        cart = _require_cart(request)
+        s = HamperFitSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        data = s.validated_data
+
+        template = get_template(template_id=data["template_id"], active_only=True)
+        if template is None:
+            raise NotFoundError("This hamper box is not available.")
+
+        wanted = {str(l["item_id"]): l["quantity"] for l in data["lines"]}
+        loose = {
+            str(i.id): i
+            for i in CartItem.objects
+            .select_related("variant__product__category__parent")
+            .filter(cart=cart, hamper__isnull=True, id__in=list(wanted))
+        }
+        contents = []
+        for item_id, quantity in wanted.items():
+            line = loose.get(item_id)
+            if line is None:
+                raise NotFoundError("An item is not a loose item in this cart.")
+            contents.append((line.variant, min(quantity or line.quantity, line.quantity)))
+        if data.get("hamper_id"):
+            from django.db import transaction
+            with transaction.atomic():
+                hamper = _get_hamper(cart, data["hamper_id"])
+                contents = _as_contents(_contents(hamper)) + contents
+
+        result = fit(template, contents)
+        suggestion = (
+            suggest_template(contents, exclude_id=template.id) if result.status == "too_many" else None
+        )
+        return success_response(
+            data={
+                **result.as_dict(),
+                "template_id": str(template.id),
+                "suggested_template": (
+                    {"id": str(suggestion.id), "name": suggestion.name, "slug": suggestion.slug,
+                     "box_price": str(suggestion.box_variant.effective_price)}
+                    if suggestion else None
+                ),
+            },
+            request_id=getattr(request, "request_id", None),
+        )
+
+
+class CartHamperListView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        from . import hampers
+        from .serializers import HamperAddSerializer
+
+        _require_hampers_enabled()
+        cart = _require_cart(request)
+        s = HamperAddSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        data = s.validated_data
+        hampers.add_hamper(
+            cart=cart,
+            template_id=data["template_id"],
+            gift_message=data["gift_message"],
+            pack=[{"item_id": str(l["item_id"]), "quantity": l["quantity"]} for l in data["pack"]],
+            warehouse_id=data.get("warehouse_id"),
+        )
+        return _cart_response(cart, request, message="Hamper added.", coupon_code=data["coupon_code"])
+
+
+class CartHamperDetailView(APIView):
+    permission_classes = [AllowAny]
+
+    def patch(self, request, hamper_id):
+        from . import hampers
+        from .serializers import HamperUpdateSerializer
+
+        cart = _require_cart(request)
+        s = HamperUpdateSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        hampers.set_gift_message(cart=cart, hamper_id=hamper_id, message=s.validated_data["gift_message"])
+        return _cart_response(cart, request, message="Gift message saved.",
+                              coupon_code=s.validated_data["coupon_code"])
+
+    def delete(self, request, hamper_id):
+        from . import hampers
+
+        cart = _require_cart(request)
+        hampers.remove_hamper(cart=cart, hamper_id=hamper_id)
+        return _cart_response(cart, request, message="Hamper removed. Its items are back in your cart.",
+                              coupon_code=_coupon_code_from_request(request))
+
+
+class CartHamperPackView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request, hamper_id):
+        from . import hampers
+        from .serializers import HamperPackSerializer
+
+        _require_hampers_enabled()
+        cart = _require_cart(request)
+        s = HamperPackSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        hampers.pack_items(
+            cart=cart, hamper_id=hamper_id,
+            lines=[{"item_id": str(l["item_id"]), "quantity": l["quantity"]} for l in s.validated_data["lines"]],
+        )
+        return _cart_response(cart, request, message="Items packed.", coupon_code=s.validated_data["coupon_code"])
+
+
+class CartHamperUnpackView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request, hamper_id):
+        from . import hampers
+        from .serializers import HamperUnpackSerializer
+
+        cart = _require_cart(request)
+        s = HamperUnpackSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        ids = s.validated_data.get("item_ids")
+        hampers.unpack_items(cart=cart, hamper_id=hamper_id, item_ids=[str(i) for i in ids] if ids else None)
+        return _cart_response(cart, request, message="Items unpacked.", coupon_code=s.validated_data["coupon_code"])
+
+
+class CartHamperBoxView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request, hamper_id):
+        from . import hampers
+        from .serializers import HamperSwapSerializer
+
+        _require_hampers_enabled()
+        cart = _require_cart(request)
+        s = HamperSwapSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        hampers.swap_box(
+            cart=cart, hamper_id=hamper_id, template_id=s.validated_data["template_id"],
+            warehouse_id=s.validated_data.get("warehouse_id"),
+        )
+        return _cart_response(cart, request, message="Hamper box changed.",
+                              coupon_code=s.validated_data["coupon_code"])

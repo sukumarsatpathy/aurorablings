@@ -11,6 +11,14 @@ urlpatterns = [
     path("items/",                       views.CartItemAddView.as_view(),    name="item-add"),
     path("items/<uuid:item_id>/",        views.CartItemDetailView.as_view(), name="item-detail"),
 
+    # ── Hampers ───────────────────────────────────────────────
+    path("hampers/",                              views.CartHamperListView.as_view(),   name="hamper-add"),
+    path("hampers/fit/",                          views.CartHamperFitView.as_view(),    name="hamper-fit"),
+    path("hampers/<uuid:hamper_id>/",             views.CartHamperDetailView.as_view(), name="hamper-detail"),
+    path("hampers/<uuid:hamper_id>/pack/",        views.CartHamperPackView.as_view(),   name="hamper-pack"),
+    path("hampers/<uuid:hamper_id>/unpack/",      views.CartHamperUnpackView.as_view(), name="hamper-unpack"),
+    path("hampers/<uuid:hamper_id>/box/",         views.CartHamperBoxView.as_view(),    name="hamper-box"),
+
     # ── Merge + Validate ──────────────────────────────────────
     path("merge/",    views.CartMergeView.as_view(),    name="merge"),
     path("validate/", views.CartValidateView.as_view(), name="validate"),

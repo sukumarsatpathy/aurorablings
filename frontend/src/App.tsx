@@ -94,6 +94,7 @@ import apiClient from './services/api/client';
 import { SessionTimeoutManager } from './components/auth/SessionTimeoutManager';
 import { useBranding } from './hooks/useBranding';
 import { CookieConsentRoot } from './privacy/CookieConsentRoot';
+import { HamperPackRoot } from '@/components/storefront/hampers/HamperPackRoot';
 import { pageSeoFor } from '@/lib/pageSeo';
 import { applySeo } from './lib/seo';
 import ClarityTracker from './components/tracking/ClarityTracker';
@@ -422,6 +423,7 @@ function AppContent() {
       />
       <SessionTimeoutManager preferredTitle={branding.tabTitle} />
       <CookieConsentRoot />
+      <HamperPackRoot />
       <Suspense fallback={<RouteFallback />}>
       <Routes>
         {/* Storefront Routes */}

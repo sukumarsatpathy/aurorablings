@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { useCurrency } from '@/hooks/useCurrency';
 import apiClient from '@/services/api/client';
+import { groupByHamper, hamperLineLabel } from '@/lib/hampers';
 
 type OrderAddress = Record<string, string>;
 
@@ -17,6 +18,8 @@ type OrderItem = {
   quantity: number;
   unit_price: string;
   line_total: string;
+  hamper_id?: string | null;
+  hamper_slot_label?: string;
 };
 
 type ThankYouOrder = {
@@ -35,6 +38,7 @@ type ThankYouOrder = {
   currency?: string;
   notes?: string;
   items?: OrderItem[];
+  hampers?: Array<{ id: string; name: string; gift_message?: string }>;
 };
 
 const formatAddress = (address: OrderAddress | undefined) => {
@@ -174,9 +178,12 @@ export const OrderThankYouPage: React.FC = () => {
               <p className="text-sm text-muted-foreground">No items found in this order.</p>
             ) : (
               <div className="space-y-3">
-                {(order.items || []).map((item) => (
-                  <div key={item.id} className="flex items-center justify-between border rounded-xl p-3">
+                {groupByHamper(order.items || [], order.hampers).map((item) => (
+                  <div key={item.id} className={`flex items-center justify-between border rounded-xl p-3 ${item.hamper_id ? 'border-primary/30 bg-primary/5' : ''}`}>
                     <div>
+                      {hamperLineLabel(item, order.hampers) ? (
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-primary">{hamperLineLabel(item, order.hampers)}</p>
+                      ) : null}
                       <p className="font-semibold text-sm">{item.product_name}</p>
                       <p className="text-xs text-muted-foreground">{item.variant_name} • SKU: {item.sku} • Qty: {item.quantity}</p>
                     </div>
@@ -185,6 +192,11 @@ export const OrderThankYouPage: React.FC = () => {
                 ))}
               </div>
             )}
+            {(order.hampers || []).filter((h) => h.gift_message).map((h) => (
+              <p key={h.id} className="text-sm text-muted-foreground">
+                Gift message in your {h.name}: <span className="italic">“{h.gift_message}”</span>
+              </p>
+            ))}
           </Card>
 
           <Card className="p-6 rounded-2xl space-y-3">

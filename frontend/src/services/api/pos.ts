@@ -160,6 +160,15 @@ export interface CatalogueRow {
   quick_item_id?: string;
   /** A personalised photo piece: printed after the sale, so it can't be handed over. */
   needs_photos?: boolean;
+  /** The product's category and its parents, nearest first — for hamper slots. */
+  category_ids?: string[];
+}
+
+/** A hamper rung up at the counter, as the server takes it. */
+export interface PosHamperLine {
+  template_id: string;
+  gift_message?: string;
+  items: Array<{ variant_id: string; quantity: number }>;
 }
 
 /** One sale line: a catalogue variant or a quick item, never a price. */
@@ -198,6 +207,13 @@ export interface PaymentState {
   items: Array<{ variant_id: string; quantity: number }>;
   /** Quick-item lines on the order (absent from older servers). */
   quick_items?: Array<{ quick_item_id: string; quantity: number }>;
+  /** Hampers on the order, contents only (the template names the box). */
+  hampers?: Array<{
+    template_id: string | null;
+    name: string;
+    gift_message: string;
+    items: Array<{ variant_id: string; quantity: number }>;
+  }>;
   amount_paid: string;
   balance_due: string;
   /** Handed over at the counter, or sent by courier. */
@@ -385,6 +401,8 @@ const posService = {
 
   createOrder: async (payload: {
     items: CartLine[];
+    /** Optional; omitted when the sale has no hampers. */
+    hampers?: PosHamperLine[];
     shift: string;
     coupon_code?: string;
     contact_name?: string;

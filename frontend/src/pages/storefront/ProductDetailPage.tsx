@@ -6,7 +6,8 @@ import { Badge } from '@/components/ui/Badge';
 import { Input } from '@/components/ui/Input';
 import catalogService, { type CatalogProductDetail } from '@/services/api/catalog';
 import notifyService, { type NotifySubscriptionPayload } from '@/services/api/notify';
-import cartService from '@/services/api/cart';
+import cartService, { findHamperTemplateByProduct } from '@/services/api/cart';
+import type { HamperTemplate } from '@/services/api/hampers';
 import { useCurrency } from '@/hooks/useCurrency';
 import { useShippingSummary } from '@/hooks/useShippingSummary';
 import { DeliveryCheck } from '@/components/storefront/DeliveryCheck';
@@ -121,6 +122,8 @@ export const ProductDetailPage: React.FC = () => {
   const [notifyLoading, setNotifyLoading] = useState(false);
   const [notifyError, setNotifyError] = useState('');
   const [cartMessage, setCartMessage] = useState('');
+  // Set when this product is a hamper box: shows what the box holds.
+  const [hamperTemplate, setHamperTemplate] = useState<HamperTemplate | null>(null);
   const detailsSectionRef = useRef<HTMLElement>(null);
   const { formatCurrency } = useCurrency();
   const openReviewComposer = searchParams.get('review') === '1';
@@ -434,6 +437,21 @@ export const ProductDetailPage: React.FC = () => {
     }
   };
 
+  useEffect(() => {
+    let cancelled = false;
+    const productId = product?.id ? String(product.id) : '';
+    if (!productId) {
+      setHamperTemplate(null);
+      return;
+    }
+    void findHamperTemplateByProduct(productId).then((t) => {
+      if (!cancelled) setHamperTemplate(t);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [product?.id]);
+
   const handleAddToCart = async () => {
     if (!product || !selectedVariant || !isInStock) return;
     try {
@@ -730,6 +748,17 @@ export const ProductDetailPage: React.FC = () => {
                   </span>
                 </Button>
               </div>
+              {hamperTemplate ? (
+                <div className="rounded-2xl border border-primary/30 bg-primary/5 p-4 text-sm">
+                  <p className="font-semibold text-foreground">🎁 Build your own hamper</p>
+                  <p className="mt-1 text-muted-foreground">
+                    This box holds up to{' '}
+                    {hamperTemplate.slots.map((slot) => `${slot.quantity} ${slot.display_label.toLowerCase()}`).join(', ')}.
+                    Add it to your cart and we'll offer to pack your cart items into it — box price plus the pieces you choose.
+                    A partly filled box is fine. Hampers are non-returnable.
+                  </p>
+                </div>
+              ) : null}
               {cartMessage ? <p className="text-xs font-medium text-emerald-700">{cartMessage}</p> : null}
               <a
                 href={whatsappLink(`Hi Aurora Blings! I have a question about "${product.name}": ${window.location.origin}/product/${product.slug || product.id}`)}

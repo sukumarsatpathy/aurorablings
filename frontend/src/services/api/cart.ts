@@ -1,4 +1,5 @@
 import apiClient from './client';
+import hamperService, { type HamperTemplate } from './hampers';
 
 const CART_TOKEN_KEY = 'aurora_cart_token';
 
@@ -19,6 +20,110 @@ export interface CartCouponSummary {
   estimated_discount: string;
   is_applied: boolean;
 }
+
+// ── Hampers ────────────────────────────────────────────────────
+
+/** A cart line as the cart API returns it. Loose lines have hamper_id null. */
+export interface CartLine {
+  id: string;
+  variant_id: string;
+  sku: string;
+  product_name: string;
+  product_slug: string;
+  variant_name: string;
+  quantity: number;
+  unit_price: number | string;
+  compare_at_price: number | string | null;
+  line_total: number | string;
+  is_price_stale: boolean;
+  thumbnail: string | null;
+  hamper_id: string | null;
+  hamper_slot_id: string | null;
+  hamper_slot_label: string;
+}
+
+export interface CartHamperSlot {
+  slot_id: string;
+  category_id: string;
+  label: string;
+  capacity: number;
+}
+
+export interface CartHamperRoom extends CartHamperSlot {
+  remaining: number;
+}
+
+export interface CartHamper {
+  id: string;
+  template: { id: string; name: string; slug: string; is_active: boolean; slots: CartHamperSlot[] };
+  gift_message: string;
+  box: CartLine | null;
+  items: CartLine[];
+  capacity: number;
+  packed_count: number;
+  is_empty: boolean;
+  is_over_capacity: boolean;
+  room_left: CartHamperRoom[];
+  total: number | string;
+}
+
+export interface HamperFitLine {
+  variant_id: string;
+  sku: string;
+  product_name: string;
+  quantity: number;
+}
+
+export interface HamperFit {
+  status: 'fits' | 'too_many' | 'empty';
+  fits: boolean;
+  placed: Array<HamperFitLine & { slot_id: string; label: string }>;
+  overflow: Array<HamperFitLine & { reason: 'no_slot' | 'slot_full' }>;
+  room_left: CartHamperRoom[];
+  template_id: string;
+  suggested_template: { id: string; name: string; slug: string; box_price?: string } | null;
+}
+
+export interface HamperPackLine {
+  item_id: string;
+  /** 0 / omitted = the whole loose line. */
+  quantity?: number;
+}
+
+/** Fired with { hamperId } to open the "pack your cart into this hamper" popup. */
+export const HAMPER_PACK_EVENT = 'aurora:hamper-pack';
+
+export const openHamperPack = (hamperId: string) =>
+  window.dispatchEvent(new CustomEvent(HAMPER_PACK_EVENT, { detail: { hamperId } }));
+
+const TEMPLATE_TTL_MS = 5 * 60 * 1000;
+let templateCache: { at: number; promise: Promise<HamperTemplate[]> } | null = null;
+
+/**
+ * Active hamper boxes, cached for a few minutes. Empty while hampers are
+ * switched off (the API returns nothing), so boxes then add like any product.
+ */
+export const getHamperTemplates = (): Promise<HamperTemplate[]> => {
+  if (!templateCache || Date.now() - templateCache.at > TEMPLATE_TTL_MS) {
+    templateCache = {
+      at: Date.now(),
+      promise: hamperService
+        .list()
+        .then((rows) => rows.filter((t) => t.is_active && t.box?.is_active !== false))
+        .catch(() => {
+          templateCache = null;
+          return [];
+        }),
+    };
+  }
+  return templateCache.promise;
+};
+
+export const findHamperTemplateByVariant = async (variantId: string) =>
+  (await getHamperTemplates()).find((t) => t.box?.variant_id === variantId) ?? null;
+
+export const findHamperTemplateByProduct = async (productId: string) =>
+  (await getHamperTemplates()).find((t) => t.box?.product_id === productId) ?? null;
 
 const isUUID = (value: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -61,11 +166,92 @@ const cartService = {
   },
 
   async addItem(variantId: string, quantity: number) {
+    // A hamper box is not a loose item: it becomes a hamper the customer can
+    // pack their cart into. Every "Add to cart" button goes through here, so
+    // they all get this without knowing about hampers.
+    const template = isUUID(variantId) ? await findHamperTemplateByVariant(variantId) : null;
+    if (template) {
+      return cartService.addHamperBox(template.id, quantity);
+    }
     const response = await apiClient.post(
       '/v1/cart/items/',
       { variant_id: variantId, quantity },
       { headers: getCartHeaders() }
     );
+    return response.data;
+  },
+
+  /** Add `quantity` hamper boxes, then open the pack popup for the last one. */
+  async addHamperBox(templateId: string, quantity = 1) {
+    let response: { data?: { hampers?: CartHamper[] } } | null = null;
+    const count = Math.min(Math.max(1, Number(quantity) || 1), 10);
+    for (let i = 0; i < count; i += 1) {
+      response = await cartService.addHamper(templateId);
+    }
+    const hampers = response?.data?.hampers || [];
+    const newest = hampers[hampers.length - 1];
+    if (newest) openHamperPack(newest.id);
+    return response;
+  },
+
+  async addHamper(templateId: string, options: { giftMessage?: string; pack?: HamperPackLine[] } = {}) {
+    const response = await apiClient.post(
+      '/v1/cart/hampers/',
+      { template_id: templateId, gift_message: options.giftMessage || '', pack: options.pack || [] },
+      { headers: getCartHeaders() }
+    );
+    return response.data;
+  },
+
+  async fitHamper(templateId: string, lines: HamperPackLine[], hamperId?: string) {
+    const response = await apiClient.post(
+      '/v1/cart/hampers/fit/',
+      { template_id: templateId, lines, hamper_id: hamperId || null },
+      { headers: getCartHeaders() }
+    );
+    return (response.data?.data ?? response.data) as HamperFit;
+  },
+
+  async packHamper(hamperId: string, lines: HamperPackLine[]) {
+    const response = await apiClient.post(
+      `/v1/cart/hampers/${hamperId}/pack/`,
+      { lines },
+      { headers: getCartHeaders() }
+    );
+    return response.data;
+  },
+
+  async unpackHamper(hamperId: string, itemIds?: string[]) {
+    const response = await apiClient.post(
+      `/v1/cart/hampers/${hamperId}/unpack/`,
+      itemIds?.length ? { item_ids: itemIds } : {},
+      { headers: getCartHeaders() }
+    );
+    return response.data;
+  },
+
+  async swapHamperBox(hamperId: string, templateId: string) {
+    const response = await apiClient.post(
+      `/v1/cart/hampers/${hamperId}/box/`,
+      { template_id: templateId },
+      { headers: getCartHeaders() }
+    );
+    return response.data;
+  },
+
+  async setHamperGiftMessage(hamperId: string, giftMessage: string) {
+    const response = await apiClient.patch(
+      `/v1/cart/hampers/${hamperId}/`,
+      { gift_message: giftMessage },
+      { headers: getCartHeaders() }
+    );
+    return response.data;
+  },
+
+  async removeHamper(hamperId: string) {
+    const response = await apiClient.delete(`/v1/cart/hampers/${hamperId}/`, {
+      headers: getCartHeaders(),
+    });
     return response.data;
   },
 

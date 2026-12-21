@@ -24,6 +24,16 @@ export interface AdminOrderListRow {
   invoice_url?: string;
 }
 
+export interface OrderHamperSummary {
+  id: string;
+  name: string;
+  gift_message: string;
+  box_item_id: string | null;
+  item_ids: string[];
+  item_count: number;
+  total: string;
+}
+
 export interface AdminOrderDetail extends AdminOrderListRow {
   guest_email?: string;
   /** Linked customer account id, or null for a guest / walk-in order. */
@@ -89,7 +99,12 @@ export interface AdminOrderDetail extends AdminOrderListRow {
     has_reviewed?: boolean;
     my_review_id?: string | null;
     review_eligibility_reason?: string;
+    /** Set when the line is a hamper's box or packed item. */
+    hamper_id?: string | null;
+    /** The slot a packed item filled; blank for the box line. */
+    hamper_slot_label?: string;
   }>;
+  hampers?: OrderHamperSummary[];
   status_history: Array<{
     id: string;
     from_status: string;
@@ -183,7 +198,12 @@ export interface CustomerOrderDetail extends CustomerOrderListRow {
     has_reviewed?: boolean;
     my_review_id?: string | null;
     review_eligibility_reason?: string;
+    /** Set when the line is a hamper's box or packed item. */
+    hamper_id?: string | null;
+    /** The slot a packed item filled; blank for the box line. */
+    hamper_slot_label?: string;
   }>;
+  hampers?: OrderHamperSummary[];
   status_history: Array<{
     id: string;
     from_status: string;

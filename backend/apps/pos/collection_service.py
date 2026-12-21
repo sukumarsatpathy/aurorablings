@@ -400,7 +400,22 @@ def payment_state(*, order: Order) -> dict:
         "items": [
             {"variant_id": str(i.variant_id), "quantity": i.quantity}
             for i in order.items.all()
-            if i.variant_id
+            if i.variant_id and not i.hamper_id
+        ],
+        # Hampers rung up on the sale (box line left out — the template names
+        # it), so "back to cart" rebuilds them as hampers, not loose pieces.
+        "hampers": [
+            {
+                "template_id": str(h.template_id) if h.template_id else None,
+                "name": (h.template_snapshot or {}).get("name") or "Hamper",
+                "gift_message": h.gift_message,
+                "items": [
+                    {"variant_id": str(i.variant_id), "quantity": i.quantity}
+                    for i in h.items.all()
+                    if i.variant_id and i.hamper_slot_label
+                ],
+            }
+            for h in order.hampers.all().order_by("created_at")
         ],
         # Quick items (no barcode, no catalogue entry) on the sale, so "back to
         # cart" can put them back too. A separate key: older tills read

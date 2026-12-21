@@ -31,6 +31,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
             "quantity", "unit_price", "compare_at_price", "line_total",
             "product_snapshot", "product_image", "product_id",
             "can_review", "has_reviewed", "my_review_id", "review_eligibility_reason",
+            "hamper_id", "hamper_slot_label",
         ]
         read_only_fields = fields
 
@@ -190,13 +191,16 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     shipment = serializers.SerializerMethodField()
     invoice_url = serializers.SerializerMethodField()
     photo_upload = serializers.SerializerMethodField()
+    # Every line stays in `items` (box and packed items too, each tagged with
+    # hamper_id); this groups them for display.
+    hampers = serializers.SerializerMethodField()
 
     class Meta:
         model  = Order
         fields = [
             "id", "order_number",
             "status", "payment_status", "payment_method", "payment_reference",
-            "photo_upload",
+            "photo_upload", "hampers",
             "shipping_approval_status", "fulfillment_method",
             "shipping_approved_at", "shipping_approval_notes",
             "customer_id", "customer_name", "customer_email", "customer_phone", "guest_email",
@@ -215,6 +219,23 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             "cancelled_at", "created_at", "updated_at",
         ]
         read_only_fields = fields
+
+    def get_hampers(self, obj) -> list[dict]:
+        out = []
+        for hamper in obj.hampers.all().prefetch_related("items"):
+            snapshot = hamper.template_snapshot or {}
+            lines = list(hamper.items.all())
+            box = next((i for i in lines if not i.hamper_slot_label), None)
+            out.append({
+                "id": str(hamper.id),
+                "name": snapshot.get("name") or "Hamper",
+                "gift_message": hamper.gift_message,
+                "box_item_id": str(box.id) if box else None,
+                "item_ids": [str(i.id) for i in lines if i.hamper_slot_label],
+                "item_count": sum(i.quantity for i in lines if i.hamper_slot_label),
+                "total": str(sum((i.line_total for i in lines), 0)),
+            })
+        return out
 
     def get_customer_name(self, obj) -> str:
         if obj.user:

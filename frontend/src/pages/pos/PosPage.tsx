@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { CartPanel } from '@/components/pos/CartPanel';
@@ -18,11 +18,14 @@ import { PosOrdersDialog } from '@/components/pos/PosOrdersDialog';
 import { QuickAddDialog } from '@/components/pos/QuickAddDialog';
 import { CustomerPanel, type CounterCustomer } from '@/components/pos/CustomerPanel';
 import { ShiftGate } from '@/components/pos/ShiftGate';
+import { HamperTill } from '@/components/pos/HamperTill';
 import { useBranding } from '@/hooks/useBranding';
 import { scanBeep, useBarcodeScanner } from '@/hooks/useBarcodeScanner';
 import { usePosCart } from '@/hooks/usePosCart';
 import { usePosShift } from '@/hooks/usePosShift';
 import posService, { quickItemToRow, type CatalogueRow, type PosOrder } from '@/services/api/pos';
+import hamperService, { type HamperTemplate } from '@/services/api/hampers';
+import settingsService from '@/services/api/settings';
 
 /** Codes we print on labels: 8 digits. Anything else in the box is a search. */
 const LOOKS_LIKE_BARCODE = /^\d{6,}$/;
@@ -81,6 +84,32 @@ export function PosPage() {
   // with no height once the on-screen keyboard opened, so the search box
   // disappeared the moment it was tapped.
   const [mobileView, setMobileView] = useState<'products' | 'cart'>('products');
+
+  // Hamper boxes the counter can sell — only while hampers are switched on in
+  // Settings (staff accounts see every box through the API regardless).
+  const [hamperTemplates, setHamperTemplates] = useState<HamperTemplate[]>([]);
+  // The hamper that scans and taps currently go into; null = loose items.
+  const [activeHamperKey, setActiveHamperKey] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const settings = await settingsService.getPublic();
+        const on = settings?.data?.hampers_enabled;
+        if (!(on === true || on === 'true')) return;
+        const templates = await hamperService.list();
+        if (active) setHamperTemplates(templates.filter((t) => t.is_active && t.box?.is_active !== false));
+      } catch {
+        // No hampers on the till is better than a till that won't load.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (activeHamperKey && !cart.hampers.some((h) => h.key === activeHamperKey)) setActiveHamperKey(null);
+  }, [activeHamperKey, cart.hampers]);
 
   /**
    * An in-progress sale must survive a reload.
@@ -161,14 +190,8 @@ export function PosPage() {
     else sessionStorage.removeItem('pos_active_order');
   }, [order]);
 
-  const inCart = useMemo(
-    () =>
-      cart.entries.reduce<Record<string, number>>((acc, e) => {
-        acc[e.row.variant_id] = e.quantity;
-        return acc;
-      }, {}),
-    [cart.entries],
-  );
+  // Loose lines and hamper contents share stock, so both count here.
+  const inCart = cart.unitsInCart;
 
   /**
    * A scan: look the code up, then add it exactly as a tap on its tile would.
@@ -180,6 +203,26 @@ export function PosPage() {
    * when it matched nothing.
    */
   const addToCart = cart.add;
+  const addToHamper = cart.addToHamper;
+
+  /**
+   * One piece onto the bill: into the open hamper if there is one, else loose.
+   * Returns the notice to show (null = say nothing, as a tile tap normally does).
+   */
+  const placeRow = useCallback(
+    (row: CatalogueRow, label: string): ScanNotice | null => {
+      if (activeHamperKey) {
+        const result = addToHamper(activeHamperKey, row);
+        return result.ok
+          ? { kind: 'ok', text: `Packed ${label} into the hamper`, at: Date.now() }
+          : { kind: 'error', text: result.reason || `${label} does not fit this hamper.`, at: Date.now() };
+      }
+      addToCart(row);
+      return null;
+    },
+    [activeHamperKey, addToCart, addToHamper],
+  );
+
   const handleScan = useCallback(
     async (code: string): Promise<boolean> => {
       const notify = (kind: ScanNotice['kind'], text: string) => {
@@ -215,11 +258,25 @@ export function PosPage() {
         );
         return true;
       }
-      addToCart(row);
-      notify('ok', `Added ${label} — ₹${Number(row.price).toLocaleString('en-IN')}`);
+      const placed = placeRow(row, label);
+      if (placed) notify(placed.kind, placed.text);
+      else notify('ok', `Added ${label} — ₹${Number(row.price).toLocaleString('en-IN')}`);
       return true;
     },
-    [addToCart, inCart],
+    [placeRow, inCart],
+  );
+
+  /** A tile tap: same routing as a scan, quiet unless a hamper refused it. */
+  const handleTileAdd = useCallback(
+    (row: CatalogueRow) => {
+      const label = [row.product_name, row.variant_name].filter(Boolean).join(' · ');
+      const placed = placeRow(row, label);
+      if (placed) {
+        scanBeep(placed.kind);
+        setScanNotice(placed);
+      }
+    },
+    [placeRow],
   );
 
   // Scans while nothing is focused (after tapping a tile, say). Off once a
@@ -252,8 +309,14 @@ export function PosPage() {
     setCreating(true);
     setOrderError('');
     try {
+      if (cart.emptyHamper) {
+        setOrderError(`The ${cart.emptyHamper.template.name} is empty — pack a piece into it or remove it.`);
+        setCreating(false);
+        return;
+      }
       const created = await posService.createOrder({
         items: cart.lines,
+        ...(cart.hamperLines.length ? { hampers: cart.hamperLines } : {}),
         shift: shift.id,
         fulfilment_type: fulfilment,
         shipping_address:
@@ -273,6 +336,7 @@ export function PosPage() {
         create_account: Boolean(customer?.createAccount && customer?.email),
       });
       setOrder(created);
+      setActiveHamperKey(null);
       // The cart is deliberately kept until the sale is settled or abandoned:
       // it is what "back to cart" restores, and re-typing a five-line sale
       // because a customer added one more pair is the kind of friction that
@@ -444,9 +508,9 @@ export function PosPage() {
             }}
             // Back keeps the lines. Void throws them away — that is the whole
             // difference between the two, and why they are separate controls.
-            onBack={(lines) => {
+            onBack={(lines, hampers) => {
               setOrder(null);
-              void cart.replaceFromLines(lines);
+              void cart.replaceFromLines(lines, hampers);
               void refresh();
             }}
           />
@@ -502,7 +566,7 @@ export function PosPage() {
           className={`${mobileView === 'products' ? 'block' : 'hidden'} min-h-0 overflow-hidden border-r border-border md:block`}
         >
           <CatalogueGrid
-            onAdd={cart.add}
+            onAdd={handleTileAdd}
             inCart={inCart}
             onScanCode={handleScan}
             onOpenCamera={() => setCameraOpen(true)}
@@ -520,6 +584,40 @@ export function PosPage() {
           onRemove={cart.remove}
           onCreateOrder={() => void createSale()}
           error={orderError}
+          hasHampers={cart.hampers.length > 0}
+          blockReason={
+            cart.emptyHamper
+              ? `The ${cart.emptyHamper.template.name} is empty — pack a piece into it or remove it.`
+              : ''
+          }
+          hamperSection={
+            <HamperTill
+              templates={hamperTemplates}
+              hampers={cart.hampers}
+              activeKey={activeHamperKey}
+              hasLoose={cart.entries.length > 0}
+              onStart={(template) => {
+                if (template.box.available_quantity - (inCart[template.box.variant_id] || 0) <= 0) {
+                  scanBeep('error');
+                  setScanNotice({ kind: 'error', text: `${template.name}: no boxes left in stock.`, at: Date.now() });
+                  return;
+                }
+                setActiveHamperKey(cart.addHamper(template));
+              }}
+              onActivate={setActiveHamperKey}
+              onRemove={cart.removeHamper}
+              onMessage={cart.setHamperMessage}
+              onSetQuantity={cart.setHamperQuantity}
+              onPackLoose={(key) => {
+                const moved = cart.packLoose(key);
+                setScanNotice({
+                  kind: moved ? 'ok' : 'error',
+                  text: moved ? `Packed ${moved} piece${moved === 1 ? '' : 's'} into the hamper.` : 'None of the loose items fit this hamper.',
+                  at: Date.now(),
+                });
+              }}
+            />
+          }
           createLabel={fulfilment === 'ship' ? 'Create courier sale' : fulfilment === 'pickup' ? 'Create collect-later sale' : undefined}
           beforeTotals={
             <FulfilmentPanel

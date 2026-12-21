@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/Card';
 import { useCurrency } from '@/hooks/useCurrency';
 import ordersService, { type CustomerOrderDetail, type CustomerOrderListRow } from '@/services/api/orders';
 import { extractData, extractRows, formatDateTime, formatStatus } from './accountUtils';
+import { groupByHamper, hamperLineLabel } from '@/lib/hampers';
 
 const statusClass = (status: string) => {
   const value = status.toLowerCase();
@@ -223,9 +224,14 @@ export const AccountOrdersPage: React.FC = () => {
             <div>
               <h3 className="mb-3 font-semibold text-[#517b4b]">Items</h3>
               <div className="space-y-2">
-                {(selectedOrder.items || []).map((item) => (
+                {groupByHamper(selectedOrder.items || [], selectedOrder.hampers).map((item) => (
                   <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-white px-3 py-2">
                     <div>
+                      {hamperLineLabel(item, selectedOrder.hampers) ? (
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-primary">
+                          {hamperLineLabel(item, selectedOrder.hampers)}
+                        </p>
+                      ) : null}
                       <p className="font-medium">{item.product_name}</p>
                       <p className="text-xs text-muted-foreground">
                         {item.variant_name} • SKU {item.sku} • Qty {item.quantity}

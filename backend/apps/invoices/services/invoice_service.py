@@ -114,11 +114,22 @@ class InvoiceService:
         support_email = (feature_services.get_setting("email.smtp", default={}) or {}).get("reply_to", "connect@aurorablings.com")
 
         items = []
+        hamper_names = {
+            h.id: (h.template_snapshot or {}).get("name") or "Hamper" for h in order.hampers.all()
+        }
         for item in order.items.all():
+            product_name = item.product_name
+            if item.hamper_id:
+                # Packing staff need to see which box each piece goes into.
+                hamper_name = hamper_names.get(item.hamper_id, "Hamper")
+                product_name = (
+                    f"{product_name} — in {hamper_name}" if item.hamper_slot_label
+                    else f"{hamper_name} box: {product_name}"
+                )
             items.append(
                 {
                     "sku": item.sku,
-                    "product_name": item.product_name,
+                    "product_name": product_name,
                     "variant_name": item.variant_name,
                     "quantity": item.quantity,
                     "unit_price": item.unit_price,

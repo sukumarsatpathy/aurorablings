@@ -107,20 +107,49 @@ def _customer(order: Order) -> dict:
     return {"name": name, "phone": mask_phone(phone)}
 
 
+def _line(item, *, name_prefix: str = "") -> dict:
+    name = (item.product_name or item.sku or "Item").strip()
+    variant = (item.variant_name or "").strip()
+    if variant and variant.lower() not in (name.lower(), (item.sku or "").lower()):
+        name = f"{name} - {variant}"
+    return {
+        "name": f"{name_prefix}{name}",
+        "quantity": item.quantity,
+        "rate": _money(item.unit_price),
+        "amount": _money(item.line_total),
+    }
+
+
 def _lines(order: Order) -> list[dict]:
-    rows = []
-    for item in order.items.all().order_by("created_at"):
-        name = (item.product_name or item.sku or "Item").strip()
-        variant = (item.variant_name or "").strip()
-        if variant and variant.lower() not in (name.lower(), (item.sku or "").lower()):
-            name = f"{name} - {variant}"
-        rows.append({
-            "name": name,
-            "quantity": item.quantity,
-            "rate": _money(item.unit_price),
-            "amount": _money(item.line_total),
-        })
+    """
+    Loose items first, in the order rung up; then each hamper together — its
+    box line ("Hamper: Small - <box>") followed by the packed items, so the
+    printed bill shows what went into which box. Without hampers the output is
+    exactly as before.
+    """
+    items = list(order.items.all().order_by("created_at"))
+    rows = [_line(item) for item in items if not item.hamper_id]
+    for hamper in order.hampers.all().order_by("created_at"):
+        name = (hamper.template_snapshot or {}).get("name") or "Hamper"
+        packed = [i for i in items if i.hamper_id == hamper.id]
+        for item in sorted(packed, key=lambda i: (bool(i.hamper_slot_label), i.created_at)):
+            if item.hamper_slot_label:
+                row = _line(item, name_prefix="  + ")
+            else:
+                row = _line(item, name_prefix=f"Hamper: {name} - ")
+            row["hamper"] = name
+            rows.append(row)
     return rows
+
+
+def _hampers(order: Order) -> list[dict]:
+    return [
+        {
+            "name": (h.template_snapshot or {}).get("name") or "Hamper",
+            "gift_message": h.gift_message,
+        }
+        for h in order.hampers.all().order_by("created_at")
+    ]
 
 
 def _tender_label(method: str, provider: str) -> str:
@@ -301,6 +330,7 @@ def build_receipt(order: Order, *, copy_number: int | None = None) -> dict:
         "counter": (order.pos_terminal.name if (is_pos and order.pos_terminal_id) else ""),
         "customer": _customer(order),
         "lines": lines,
+        "hampers": _hampers(order),
         "item_count": len(lines),
         "quantity_total": sum(r["quantity"] for r in lines),
         "subtotal": _money(subtotal),

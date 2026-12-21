@@ -175,12 +175,33 @@ class POSLineItemSerializer(serializers.Serializer):
         return attrs
 
 
+class POSHamperItemSerializer(serializers.Serializer):
+    variant_id = serializers.UUIDField()
+    quantity = serializers.IntegerField(min_value=1, max_value=50)
+
+
+class POSHamperSerializer(serializers.Serializer):
+    """A hamper rung up at the counter: which box, and what was packed in it."""
+    template_id = serializers.UUIDField()
+    gift_message = serializers.CharField(required=False, allow_blank=True, max_length=300, default="")
+    items = POSHamperItemSerializer(many=True)
+
+
 class POSQuoteSerializer(serializers.Serializer):
-    items = POSLineItemSerializer(many=True)
+    # May be empty when the sale is only hampers.
+    items = POSLineItemSerializer(many=True, required=False, default=list)
+    # Optional; an existing caller that never sends it behaves exactly as before.
+    hampers = POSHamperSerializer(many=True, required=False, default=list)
     coupon_code = serializers.CharField(required=False, allow_blank=True, max_length=50)
     # A quote has to know how the goods are leaving, because that decides whether
     # shipping is charged. Defaulted, so an existing caller keeps working.
     fulfilment_type = serializers.ChoiceField(choices=["carry_away", "ship", "pickup"], default="carry_away")
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if not attrs.get("items") and not attrs.get("hampers"):
+            raise serializers.ValidationError({"items": ["A sale needs at least one item."]})
+        return attrs
 
 
 class POSOrderCreateSerializer(OccasionDateValidationMixin, POSQuoteSerializer):

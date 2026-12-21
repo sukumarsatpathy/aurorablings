@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Card } from '@/components/ui/Card';
 import { useCurrency } from '@/hooks/useCurrency';
-import cartService, { type CartCouponSummary } from '@/services/api/cart';
+import cartService, { type CartCouponSummary, type CartLine } from '@/services/api/cart';
 import ordersService from '@/services/api/orders';
 import apiClient from '@/services/api/client';
 import paymentsService from '@/services/api/payments';
@@ -134,20 +134,43 @@ const loadRazorpaySdk = async (): Promise<void> => {
   });
 };
 
+const mapCheckoutRow = (row: Partial<CartLine> | null | undefined, labels: { name?: string; variant?: string } = {}): CheckoutCartItem => ({
+  id: String(row?.id || ''),
+  variantId: String(row?.variant_id || ''),
+  productName: labels.name ?? String(row?.product_name || 'Product'),
+  variantName: labels.variant ?? String(row?.variant_name || 'Standard'),
+  quantity: Math.max(1, Number(row?.quantity || 1)),
+  unitPrice: Number(row?.unit_price || 0),
+  lineTotal: Number(row?.line_total || 0),
+  thumbnail: String(row?.thumbnail || FALLBACK_IMAGE),
+});
+
+/**
+ * Loose items, then each hamper's box and packed items. The cart API keeps
+ * hamper lines out of `items`; they are flattened back in here so the summary
+ * lists everything being paid for and the subtotal adds up.
+ */
 const mapCheckoutItems = (payload: any): CheckoutCartItem[] => {
   const rows = payload?.data?.items;
-  if (!Array.isArray(rows)) return [];
-
-  return rows.map((row: any) => ({
-    id: String(row?.id || ''),
-    variantId: String(row?.variant_id || ''),
-    productName: String(row?.product_name || 'Product'),
-    variantName: String(row?.variant_name || 'Standard'),
-    quantity: Math.max(1, Number(row?.quantity || 1)),
-    unitPrice: Number(row?.unit_price || 0),
-    lineTotal: Number(row?.line_total || 0),
-    thumbnail: String(row?.thumbnail || FALLBACK_IMAGE),
-  }));
+  const loose = Array.isArray(rows) ? rows.map((row: any) => mapCheckoutRow(row)) : [];
+  const hampers = Array.isArray(payload?.data?.hampers) ? payload.data.hampers : [];
+  const packed: CheckoutCartItem[] = [];
+  for (const hamper of hampers) {
+    const name = String(hamper?.template?.name || 'Hamper');
+    const message = String(hamper?.gift_message || '').trim();
+    if (hamper?.box) {
+      packed.push(mapCheckoutRow(hamper.box, {
+        name: `🎁 ${name}`,
+        variant: message ? `Gift message: “${message}”` : 'Hamper box',
+      }));
+    }
+    for (const item of Array.isArray(hamper?.items) ? hamper.items : []) {
+      packed.push(mapCheckoutRow(item, {
+        variant: `In ${name} · ${String(item?.variant_name || item?.hamper_slot_label || '')}`,
+      }));
+    }
+  }
+  return [...loose, ...packed];
 };
 
 const mapProfileAddressToCheckout = (address: ProfileAddressData | null | undefined) => {

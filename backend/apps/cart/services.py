@@ -75,6 +75,7 @@ def get_or_create_user_cart(user) -> Cart:
     existing = Cart.objects.filter(user=user).first()
     if existing:
         existing.items.all().delete()
+        existing.hampers.all().delete()
         existing.status = CartStatus.ACTIVE
         existing.expires_at = None
         existing.save(update_fields=["status", "expires_at", "updated_at"])
@@ -128,11 +129,18 @@ def merge_guest_cart(*, user, session_key: str) -> Cart:
         return get_or_create_user_cart(user)
 
     user_cart = get_or_create_user_cart(user)
-    guest_items = list(guest_cart.items.select_related("variant"))
+    # Hampers move across whole (box + packed items), never merged line by line.
+    guest_hampers = list(guest_cart.hampers.all())
+    for hamper in guest_hampers:
+        hamper.items.update(cart=user_cart)
+        hamper.cart = user_cart
+        hamper.save(update_fields=["cart", "updated_at"])
+
+    guest_items = list(guest_cart.items.filter(hamper__isnull=True).select_related("variant"))
 
     for guest_item in guest_items:
         try:
-            user_item = CartItem.objects.get(cart=user_cart, variant=guest_item.variant)
+            user_item = CartItem.objects.get(cart=user_cart, variant=guest_item.variant, hamper__isnull=True)
             # Keep the higher quantity
             if guest_item.quantity > user_item.quantity:
                 user_item.quantity = guest_item.quantity
@@ -155,6 +163,7 @@ def merge_guest_cart(*, user, session_key: str) -> Cart:
         user_cart_id=str(user_cart.id),
         user_id=str(user.id),
         items_merged=len(guest_items),
+        hampers_moved=len(guest_hampers),
     )
     return user_cart
 
@@ -184,16 +193,18 @@ def add_item(
     _validate_quantity(quantity)
     variant = _get_active_variant(variant_id)
 
-    # How much is already in cart?
+    # How much is already in cart? (the loose line; packed hamper lines are
+    # separate rows but share the same stock, so they count towards the check)
     existing_qty = 0
     try:
-        existing_item = CartItem.objects.get(cart=cart, variant=variant)
+        existing_item = CartItem.objects.get(cart=cart, variant=variant, hamper__isnull=True)
         existing_qty  = existing_item.quantity
     except CartItem.DoesNotExist:
         existing_item = None
 
     total_requested = existing_qty + quantity
-    _validate_stock(variant, total_requested, warehouse_id)
+    packed_qty = _packed_quantity(cart, variant.id)
+    _validate_stock(variant, total_requested + packed_qty, warehouse_id)
 
     if existing_item:
         existing_item.quantity   = total_requested
@@ -239,8 +250,9 @@ def update_item(
         item = CartItem.objects.select_related("variant").get(id=item_id, cart=cart)
     except CartItem.DoesNotExist:
         raise NotFoundError("Cart item not found.")
+    _refuse_hamper_line(item)
 
-    _validate_stock(item.variant, quantity, warehouse_id)
+    _validate_stock(item.variant, quantity + _packed_quantity(cart, item.variant_id), warehouse_id)
 
     # Refresh price snapshot on update
     item.quantity        = quantity
@@ -269,6 +281,7 @@ def remove_item(*, cart: Cart, item_id) -> None:
         item = CartItem.objects.get(id=item_id, cart=cart)
     except CartItem.DoesNotExist:
         raise NotFoundError("Cart item not found.")
+    _refuse_hamper_line(item)
 
     sku = item.variant.sku
     item.delete()
@@ -284,6 +297,7 @@ def clear_cart(*, cart: Cart) -> None:
     """Remove ALL items — cart remains ACTIVE (empty)."""
     count = cart.items.count()
     cart.items.all().delete()
+    cart.hampers.all().delete()
     cart.coupon_code = ""
     cart.save(update_fields=["coupon_code", "updated_at"])
     cart.touch()
@@ -312,7 +326,15 @@ def validate_cart(*, cart: Cart, warehouse_id=None) -> list[dict]:
         }
     """
     errors = []
-    items  = cart.items.select_related("variant").all()
+    items  = list(cart.items.select_related("variant").all())
+
+    # Stock is checked once per variant against the units on EVERY line —
+    # the same earring may sit loose and inside a hamper. Without hampers each
+    # variant has one line, so this is exactly the old per-line check.
+    units_by_variant: dict = {}
+    for item in items:
+        units_by_variant[item.variant_id] = units_by_variant.get(item.variant_id, 0) + item.quantity
+    stock_checked: set = set()
 
     for item in items:
         variant = item.variant
@@ -328,16 +350,19 @@ def validate_cart(*, cart: Cart, warehouse_id=None) -> list[dict]:
             continue
 
         # ── 2. Stock available? ───────────────────────────────
-        avail = check_availability(variant.id, item.quantity, warehouse_id)
-        if not avail["available"]:
-            errors.append({
-                "item_id":   str(item.id),
-                "sku":       variant.sku,
-                "issue":     "insufficient_stock",
-                "message":   f"Only {avail['quantity_available']} unit(s) of '{variant.sku}' available.",
-                "available": avail["quantity_available"],
-                "requested": item.quantity,
-            })
+        if variant.id not in stock_checked:
+            stock_checked.add(variant.id)
+            requested = units_by_variant[variant.id]
+            avail = check_availability(variant.id, requested, warehouse_id)
+            if not avail["available"]:
+                errors.append({
+                    "item_id":   str(item.id),
+                    "sku":       variant.sku,
+                    "issue":     "insufficient_stock",
+                    "message":   f"Only {avail['quantity_available']} unit(s) of '{variant.sku}' available.",
+                    "available": avail["quantity_available"],
+                    "requested": requested,
+                })
 
         # ── 3. Price changed since snapshot? ──────────────────
         if item.is_price_stale:
@@ -349,6 +374,11 @@ def validate_cart(*, cart: Cart, warehouse_id=None) -> list[dict]:
                 "snapshot_price": str(item.unit_price),
                 "current_price":  str(variant.effective_price),
             })
+
+    # ── 4. Hampers: box still sold, at least one item, nothing over capacity ─
+    if cart.hampers.exists():
+        from .hampers import hamper_errors
+        errors.extend(hamper_errors(cart))
 
     if errors:
         logger.warning(
@@ -414,6 +444,23 @@ def remove_coupon(*, cart: Cart, user=None, request=None) -> Cart:
 # ─────────────────────────────────────────────────────────────
 #  Private helpers
 # ─────────────────────────────────────────────────────────────
+
+def _packed_quantity(cart: Cart, variant_id) -> int:
+    """Units of a variant packed in this cart's hampers (0 when there are none)."""
+    from django.db.models import Sum
+    return int(
+        CartItem.objects.filter(cart=cart, variant_id=variant_id, hamper__isnull=False)
+        .aggregate(total=Sum("quantity"))["total"] or 0
+    )
+
+
+def _refuse_hamper_line(item: CartItem) -> None:
+    if item.hamper_id:
+        raise ValidationError(
+            "This item is in a hamper. Change it from the hamper (unpack it or remove the hamper).",
+            extra={"hamper_id": str(item.hamper_id)},
+        )
+
 
 def _validate_quantity(quantity: int) -> None:
     if not isinstance(quantity, int) or quantity < 1:

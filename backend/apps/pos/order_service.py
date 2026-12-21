@@ -64,6 +64,7 @@ def discount_ceiling_pct() -> Decimal:
 def quote(
     *,
     items: list[dict],
+    hampers: list[dict] | None = None,
     coupon_code: str = "",
     fulfilment_type: str = FulfilmentType.CARRY_AWAY,
 ) -> dict:
@@ -82,10 +83,11 @@ def quote(
         return _quote_with_quick_items(
             variant_items=variant_items, quick_lines=quick_lines,
             coupon_code=coupon_code, fulfilment_type=fulfilment_type,
+            hampers=hampers,
         )
 
     priced = order_services.calculate_admin_order_pricing(
-        items=items, coupon_code=(coupon_code or "").strip(),
+        items=items, hampers=hampers, coupon_code=(coupon_code or "").strip(),
     )
 
     if fulfilment_type != FulfilmentType.SHIP:
@@ -103,6 +105,7 @@ def quote(
 
 def _quote_with_quick_items(
     *, variant_items: list[dict], quick_lines: list[dict], coupon_code: str, fulfilment_type: str,
+    hampers: list[dict] | None = None,
 ) -> dict:
     """
     Price a cart that has quick items in it, the way create_pos_order will.
@@ -118,11 +121,13 @@ def _quote_with_quick_items(
         raise POSOrderError("Coupons can't be used on a sale with quick items. Use a manual discount.")
 
     rows: list[dict] = []
+    hamper_rows: list[dict] = []
     subtotal = ZERO
-    if variant_items:
-        priced = order_services.calculate_admin_order_pricing(items=variant_items)
+    if variant_items or hampers:
+        priced = order_services.calculate_admin_order_pricing(items=variant_items, hampers=hampers)
         subtotal += Decimal(str(priced["subtotal"]))
         rows.extend(priced["items"])
+        hamper_rows = priced.get("hampers", [])
     quick_total, quick_rows = quick_items.quick_subtotal(quick_lines)
     subtotal += quick_total
     rows.extend(quick_rows)
@@ -143,6 +148,7 @@ def _quote_with_quick_items(
         "coupon": None,
         "breakdown": result.as_dict().get("breakdown", []),
         "items": rows,
+        "hampers": hamper_rows,
     }
 
 
@@ -150,6 +156,7 @@ def _create_order_with_quick_items(
     *,
     variant_items: list[dict],
     quick_lines: list[dict],
+    hampers: list[dict] | None = None,
     contact_email: str,
     shipping_address: dict,
     notes: str,
@@ -168,9 +175,10 @@ def _create_order_with_quick_items(
     from apps.orders.models import OrderStatus
     from apps.pos import quick_items
 
-    if variant_items:
+    if variant_items or hampers:
         order = order_services.create_admin_order_from_items(
             items=variant_items,
+            hampers=hampers,
             guest_email=contact_email or "",
             shipping_address=shipping_address or {},
             payment_method=PaymentMethod.UPI,
@@ -272,6 +280,7 @@ def create_pos_order(
     *,
     items: list[dict],
     shift: POSShift,
+    hampers: list[dict] | None = None,
     staff,
     contact_name: str = "",
     contact_phone: str = "",
@@ -293,7 +302,8 @@ def create_pos_order(
     """
     if not shift.is_open:
         raise POSOrderError("Cannot ring up a sale on a closed shift.")
-    if not items:
+    hampers = hampers or []
+    if not items and not hampers:
         raise POSOrderError("A sale needs at least one item.")
 
     if fulfilment_type not in (FulfilmentType.CARRY_AWAY, FulfilmentType.SHIP, FulfilmentType.PICKUP):
@@ -308,7 +318,8 @@ def create_pos_order(
     if fulfilment_type == FulfilmentType.CARRY_AWAY:
         # Photo pieces are printed after the sale, so nobody can walk out with one.
         from apps.personalisation import services as personalisation_services
-        if personalisation_services.items_need_photos(items):
+        hamper_lines = [line for h in hampers for line in h.get("items") or []]
+        if personalisation_services.items_need_photos([*items, *hamper_lines]):
             raise POSOrderError(
                 "This sale has a photo item, which is printed later. Choose Ship or Collect later."
             )
@@ -331,6 +342,7 @@ def create_pos_order(
             order = _create_order_with_quick_items(
                 variant_items=variant_items,
                 quick_lines=quick_lines,
+                hampers=hampers,
                 contact_email=contact_email,
                 shipping_address=shipping_address or {},
                 notes=notes,
@@ -341,6 +353,7 @@ def create_pos_order(
     else:
         order = order_services.create_admin_order_from_items(
             items=items,
+            hampers=hampers,
             guest_email=contact_email or "",
             shipping_address=shipping_address or {},
             payment_method=PaymentMethod.UPI,

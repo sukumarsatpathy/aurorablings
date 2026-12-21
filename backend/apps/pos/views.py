@@ -56,6 +56,33 @@ def _sale_lines(validated_items) -> list[dict]:
     return lines
 
 
+def _sale_hampers(validated_hampers) -> list[dict]:
+    """Hampers as the order pipeline takes them; refused while hampers are switched off."""
+    if not validated_hampers:
+        return []
+    from apps.catalog.hampers import hampers_enabled
+    if not hampers_enabled():
+        raise ValueError("Hampers are switched off in settings.")
+    return [
+        {
+            "template_id": str(h["template_id"]),
+            "gift_message": h.get("gift_message", ""),
+            "items": [{"variant_id": str(i["variant_id"]), "quantity": i["quantity"]} for i in h["items"]],
+        }
+        for h in validated_hampers
+    ]
+
+
+def _category_ids(category) -> list[str]:
+    ids, seen = [], set()
+    node = category
+    while node is not None and node.id not in seen and len(ids) < 10:
+        ids.append(str(node.id))
+        seen.add(node.id)
+        node = node.parent
+    return ids
+
+
 def _is_admin(user) -> bool:
     """Staff run the counter; only an admin changes what the counters are."""
     return getattr(user, "role", None) == UserRole.ADMIN
@@ -545,8 +572,10 @@ class POSQuoteView(APIView):
         payload.is_valid(raise_exception=True)
         items = _sale_lines(payload.validated_data["items"])
         try:
+            hampers = _sale_hampers(payload.validated_data.get("hampers"))
             return Response(order_service.quote(
                 items=items,
+                hampers=hampers,
                 coupon_code=payload.validated_data.get("coupon_code", ""),
                 fulfilment_type=payload.validated_data["fulfilment_type"],
             ))
@@ -571,8 +600,10 @@ class POSOrderCreateView(APIView):
 
         items = _sale_lines(data["items"])
         try:
+            hampers = _sale_hampers(data.get("hampers"))
             order = order_service.create_pos_order(
                 items=items,
+                hampers=hampers,
                 shift=shift,
                 staff=request.user,
                 contact_name=data.get("contact_name", ""),
@@ -705,7 +736,7 @@ class CatalogueSearchView(APIView):
                 product__is_active=True,
                 product__deleted_at__isnull=True,
             )
-            .select_related("product")
+            .select_related("product__category__parent")
             # One image per row, fetched in one extra query rather than one per
             # variant. Ordered so the flagged primary wins; the till only ever
             # renders the first.
@@ -810,6 +841,9 @@ class CatalogueSearchView(APIView):
                 "low_stock": _available(v) <= v.low_stock_threshold,
                 "image": self._thumbnail(v, request),
                 "needs_photos": v.product_id in photo_products,
+                # The product's category and its parents — lets the till tell
+                # which hamper slot a scanned piece can go into.
+                "category_ids": _category_ids(v.product.category if v.product_id else None),
             }
             for v in variants
         ]

@@ -116,6 +116,7 @@ def calculate_cart_totals(cart: Cart, *, request=None) -> dict:
         cart.items
         .select_related(
             "variant__product__category",
+            "hamper_slot__category",
         )
         .prefetch_related(
             "variant__attribute_values__attribute",
@@ -168,4 +169,74 @@ def _serialise_item(item: CartItem, *, request=None) -> dict:
         "line_total":      item.line_total,
         "is_price_stale":  item.is_price_stale,
         "thumbnail":       thumbnail_url,
+        # Hamper grouping: null for a loose line. A hamper's box line has
+        # hamper_id set and hamper_slot_id null.
+        "hamper_id":       str(item.hamper_id) if item.hamper_id else None,
+        "hamper_slot_id":  str(item.hamper_slot_id) if item.hamper_slot_id else None,
+        "hamper_slot_label": (
+            (item.hamper_slot.label or item.hamper_slot.category.name) if item.hamper_slot_id else ""
+        ),
     }
+
+
+def serialise_hampers(cart: Cart, item_rows: list[dict]) -> list[dict]:
+    """
+    Group serialised cart lines (from calculate_cart_totals) into hampers.
+
+    Each hamper: its box line, packed lines, how full it is and what room is
+    left — enough for the cart page to draw the block without more requests.
+    """
+    from .hampers import _as_contents, _contents, fit
+
+    hampers = list(
+        cart.hampers
+        .select_related("template")
+        .prefetch_related("template__slots__category")
+        .order_by("created_at")
+    )
+    if not hampers:
+        return []
+
+    rows_by_hamper: dict = {}
+    for row in item_rows:
+        if row.get("hamper_id"):
+            rows_by_hamper.setdefault(row["hamper_id"], []).append(row)
+
+    out = []
+    for hamper in hampers:
+        template = hamper.template
+        rows = rows_by_hamper.get(str(hamper.id), [])
+        box = next((r for r in rows if not r["hamper_slot_id"]), None)
+        contents = [r for r in rows if r["hamper_slot_id"]]
+        slots = list(template.slots.all())
+        capacity = sum(slot.quantity for slot in slots)
+        packed = sum(r["quantity"] for r in contents)
+        result = fit(template, _as_contents(_contents(hamper)))
+        out.append({
+            "id": str(hamper.id),
+            "template": {
+                "id": str(template.id),
+                "name": template.name,
+                "slug": template.slug,
+                "is_active": template.is_active,
+                "slots": [
+                    {
+                        "slot_id": str(slot.id),
+                        "category_id": str(slot.category_id),
+                        "label": slot.label or slot.category.name,
+                        "capacity": slot.quantity,
+                    }
+                    for slot in slots
+                ],
+            },
+            "gift_message": hamper.gift_message,
+            "box": box,
+            "items": contents,
+            "capacity": capacity,
+            "packed_count": packed,
+            "is_empty": packed == 0,
+            "is_over_capacity": result.status == "too_many",
+            "room_left": result.as_dict()["room_left"],
+            "total": sum((Decimal(str(r["line_total"])) for r in rows), Decimal("0")),
+        })
+    return out
