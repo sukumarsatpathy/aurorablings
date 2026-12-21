@@ -171,14 +171,38 @@ class CartItem(models.Model):
         help_text="Snapshot of compare_at_price at time of add.",
     )
 
+    # ── Hamper packing (null = a loose line, exactly as before) ─
+    hamper = models.ForeignKey(
+        "cart.CartHamper",
+        null=True, blank=True,
+        on_delete=models.CASCADE,
+        related_name="items",
+        help_text="Set when this line is the box or a packed item of a hamper.",
+    )
+    hamper_slot = models.ForeignKey(
+        "catalog.HamperSlot",
+        null=True, blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="The slot this packed item fills. Null for the box line itself.",
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         verbose_name        = _("cart item")
         verbose_name_plural = _("cart items")
-        unique_together     = [("cart", "variant")]    # one row per variant per cart
         ordering            = ["created_at"]
+        constraints         = [
+            # One loose row per variant per cart (as before). Lines packed in a
+            # hamper are exempt: the same earring may sit in a hamper and loose.
+            models.UniqueConstraint(
+                fields=["cart", "variant"],
+                condition=models.Q(hamper__isnull=True),
+                name="unique_loose_variant_per_cart",
+            ),
+        ]
 
     @property
     def line_total(self):
@@ -191,3 +215,36 @@ class CartItem(models.Model):
 
     def __str__(self):
         return f"{self.variant.sku} × {self.quantity} @ {self.unit_price}"
+
+
+# ─────────────────────────────────────────────────────────────
+#  Cart Hamper
+# ─────────────────────────────────────────────────────────────
+
+class CartHamper(models.Model):
+    """
+    A hamper being packed in a cart.
+
+    Its box and packed items are ordinary CartItem rows pointing here, so every
+    existing total (subtotal, coupons, surcharge, stock checks) counts them
+    without knowing hampers exist.
+    """
+
+    id           = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    cart         = models.ForeignKey(Cart, on_delete=models.CASCADE, related_name="hampers")
+    template     = models.ForeignKey(
+        "catalog.HamperTemplate",
+        on_delete=models.PROTECT,
+        related_name="cart_hampers",
+    )
+    gift_message = models.CharField(max_length=300, blank=True, default="")
+    created_at   = models.DateTimeField(auto_now_add=True)
+    updated_at   = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name        = _("cart hamper")
+        verbose_name_plural = _("cart hampers")
+        ordering            = ["created_at"]
+
+    def __str__(self):
+        return f"Hamper({self.template_id}) in cart {self.cart_id}"

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, ShoppingBag, Box, RotateCcw, Settings, Search, BellRing, Bell, Tags, Sparkles, UserCog, LogOut, ChevronDown, MapPin, KeyRound, Check, X, TicketPercent, ClipboardList, HeartPulse, MoonStar, SunMedium, Warehouse, Monitor, FolderTree, MessageSquare, Users, Mail, Store, Wallet, Images, LayoutTemplate } from 'lucide-react';
+import { LayoutDashboard, ShoppingBag, Box, RotateCcw, Settings, Search, BellRing, Bell, Tags, Sparkles, UserCog, LogOut, ChevronDown, MapPin, KeyRound, Check, X, TicketPercent, ClipboardList, HeartPulse, MoonStar, SunMedium, Warehouse, Monitor, FolderTree, MessageSquare, Users, Mail, Store, Wallet, Images, LayoutTemplate, Gift } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
@@ -21,6 +21,7 @@ const NAV_ITEMS = [
   { path: '/admin/categories', icon: FolderTree, label: 'Categories' },
   { path: '/admin/attributes', icon: Tags, label: 'Attributes' },
   { path: '/admin/products', icon: Box, label: 'Products' },
+  { path: '/admin/hampers', icon: Gift, label: 'Hamper Boxes' },
   { path: '/admin/inventory', icon: Warehouse, label: 'Inventory' },
   { path: '/admin/reviews', icon: MessageSquare, label: 'Reviews' },
   { path: '/admin/orders', icon: ShoppingBag, label: 'Orders' },

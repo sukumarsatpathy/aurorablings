@@ -31,8 +31,8 @@ class OrderStatusHistoryInline(admin.TabularInline):
 class OrderItemInline(admin.TabularInline):
     model      = OrderItem
     extra      = 0
-    fields     = ["sku", "product_name", "variant_name", "quantity", "unit_price", "line_total"]
-    readonly_fields = ["sku", "product_name", "variant_name", "quantity", "unit_price", "line_total"]
+    fields     = ["sku", "product_name", "variant_name", "quantity", "unit_price", "line_total", "hamper", "hamper_slot_label"]
+    readonly_fields = ["sku", "product_name", "variant_name", "quantity", "unit_price", "line_total", "hamper", "hamper_slot_label"]
     can_delete = False
 
     def has_add_permission(self, request, obj=None):

@@ -442,6 +442,18 @@ class OrderItem(models.Model):
         on_delete=models.SET_NULL,
     )
 
+    # ── Hamper grouping (null = a loose line, exactly as before) ─
+    hamper = models.ForeignKey(
+        "orders.OrderHamper",
+        null=True, blank=True,
+        on_delete=models.SET_NULL,
+        related_name="items",
+    )
+    hamper_slot_label = models.CharField(
+        max_length=120, blank=True, default="",
+        help_text="Snapshot of the slot this item filled; blank for the box line.",
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -451,6 +463,42 @@ class OrderItem(models.Model):
 
     def __str__(self):
         return f"{self.sku} × {self.quantity} — {self.order.order_number}"
+
+
+# ─────────────────────────────────────────────────────────────
+#  Order Hamper
+# ─────────────────────────────────────────────────────────────
+
+class OrderHamper(models.Model):
+    """
+    A hamper in a placed order. Its box and contents are OrderItem rows
+    pointing here. The template is snapshotted so the order stays readable
+    if the box design is later changed or removed.
+    """
+
+    id                = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    order             = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="hampers")
+    template          = models.ForeignKey(
+        "catalog.HamperTemplate",
+        null=True, blank=True,
+        on_delete=models.SET_NULL,
+        related_name="order_hampers",
+    )
+    template_snapshot = models.JSONField(
+        default=dict,
+        help_text="Template name, box SKU and slots at order time.",
+    )
+    gift_message      = models.CharField(max_length=300, blank=True, default="")
+    created_at        = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name        = _("order hamper")
+        verbose_name_plural = _("order hampers")
+        ordering            = ["created_at"]
+
+    def __str__(self):
+        name = (self.template_snapshot or {}).get("name") or "Hamper"
+        return f"{name} — {self.order.order_number}"
 
 
 # ─────────────────────────────────────────────────────────────

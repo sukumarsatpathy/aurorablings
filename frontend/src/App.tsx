@@ -79,6 +79,7 @@ const HealthDashboard = lazy(() => import('./pages/admin/HealthDashboard').then(
 const CategoryManagement = lazy(() => import('./pages/admin/CategoryManagement').then(m => ({ default: m.CategoryManagement })));
 const NotifyRequests = lazy(() => import('./pages/admin/NotifyRequests').then(m => ({ default: m.NotifyRequests })));
 const PosExpenses = lazy(() => import('./pages/admin/PosExpenses').then(m => ({ default: m.PosExpenses })));
+const HamperBoxes = lazy(() => import('./pages/admin/HamperBoxes').then(m => ({ default: m.HamperBoxes })));
 const Enquiries = lazy(() => import('./pages/admin/Enquiries').then(m => ({ default: m.Enquiries })));
 const NotificationDashboard = lazy(() => import('./pages/admin/NotificationDashboard').then(m => ({ default: m.NotificationDashboard })));
 const NotificationLogs = lazy(() => import('./pages/admin/NotificationLogs').then(m => ({ default: m.NotificationLogs })));
@@ -525,6 +526,7 @@ function AppContent() {
                 <Route path="newsletter" element={<NewsletterSubscribers />} />
                 <Route path="notify-requests" element={<NotifyRequests />} />
                 <Route path="expenses" element={<PosExpenses />} />
+                <Route path="hampers" element={<HamperBoxes />} />
                 <Route path="photo-orders" element={<PhotoOrders />} />
                 <Route path="photo-products" element={<PhotoProducts />} />
                 <Route path="enquiries" element={<Enquiries />} />

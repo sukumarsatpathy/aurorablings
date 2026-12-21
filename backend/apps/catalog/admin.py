@@ -5,7 +5,7 @@ from .models import (
     Category, Brand, Product, ProductMedia,
     Attribute, AttributeValue, ProductVariant, VariantAttributeValue,
     GlobalAttribute, GlobalAttributeOption, ProductAttributeConfig, ProductInfoItem,
-    ProductStockNotifyRequest,
+    ProductStockNotifyRequest, HamperTemplate, HamperSlot,
 )
 
 
@@ -259,3 +259,25 @@ class ProductStockNotifyRequestAdmin(admin.ModelAdmin):
             return obj.phone
         return "—"
     contact_display.short_description = "Contact"
+
+
+# ─────────────────────────────────────────────────────────────
+#  Hampers
+# ─────────────────────────────────────────────────────────────
+
+class HamperSlotInline(admin.TabularInline):
+    model = HamperSlot
+    extra = 1
+    fields = ["category", "quantity", "label", "sort_order"]
+    autocomplete_fields = ["category"]
+
+
+@admin.register(HamperTemplate)
+class HamperTemplateAdmin(admin.ModelAdmin):
+    list_display = ["name", "box_variant", "is_active", "sort_order", "updated_at"]
+    list_filter = ["is_active"]
+    search_fields = ["name", "slug", "box_variant__sku", "box_variant__product__name"]
+    prepopulated_fields = {"slug": ("name",)}
+    raw_id_fields = ["box_variant"]
+    inlines = [HamperSlotInline]
+    ordering = ["sort_order", "name"]

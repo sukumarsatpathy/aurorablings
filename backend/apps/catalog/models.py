@@ -780,3 +780,79 @@ class ProductSlugRedirect(BaseModel):
 
     def __str__(self):
         return f"{self.old_slug} → {self.product.slug}"
+
+
+# ─────────────────────────────────────────────────────────────
+#  Hampers
+# ─────────────────────────────────────────────────────────────
+
+class HamperTemplate(BaseModel):
+    """
+    A hamper box design and what it can hold.
+
+    The box itself is an ordinary product variant (in a "Hamper Boxes"
+    category), so its price, stock, barcode and photos are managed like any
+    other product. This row only adds the capacity: one HamperSlot per category
+    the box has room for.
+
+    Capacity is a maximum: a hamper may be packed partly (at least one item).
+    Customers pay box price + the price of each item packed.
+    """
+
+    box_variant = models.OneToOneField(
+        "catalog.ProductVariant",
+        on_delete=models.PROTECT,
+        related_name="hamper_template",
+        help_text="The box product sold for this hamper.",
+    )
+    name = models.CharField(max_length=120)
+    slug = models.SlugField(max_length=140, unique=True)
+    description = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    sort_order = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        verbose_name = _("hamper template")
+        verbose_name_plural = _("hamper templates")
+        ordering = ["sort_order", "name"]
+
+    @property
+    def capacity(self) -> int:
+        return sum(slot.quantity for slot in self.slots.all())
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            self.slug = slugify(self.name)[:140]
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.name
+
+
+class HamperSlot(BaseModel):
+    """Room in a hamper box for up to `quantity` products of one category."""
+
+    template = models.ForeignKey(
+        HamperTemplate, on_delete=models.CASCADE, related_name="slots",
+    )
+    category = models.ForeignKey(
+        Category, on_delete=models.PROTECT, related_name="hamper_slots",
+    )
+    quantity = models.PositiveSmallIntegerField(
+        default=1, validators=[MinValueValidator(1), MaxValueValidator(50)],
+    )
+    label = models.CharField(max_length=120, blank=True)
+    sort_order = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        verbose_name = _("hamper slot")
+        verbose_name_plural = _("hamper slots")
+        ordering = ["sort_order", "created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["template", "category"], name="unique_hamper_slot_category",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.template.name}: {self.quantity} × {self.category.name}"
