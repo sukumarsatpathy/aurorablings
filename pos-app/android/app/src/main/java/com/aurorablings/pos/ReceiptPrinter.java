@@ -128,12 +128,22 @@ final class ReceiptPrinter {
         } catch (IllegalArgumentException e) {
             throw new Exception("The saved printer address is not valid — choose the printer again.");
         }
-        adapter.cancelDiscovery(); // discovery slows or breaks the connection
+        // A running device search slows or breaks the connection, so stop it.
+        // On Android 12+ that needs the separate "scan" permission, which a
+        // paired printer doesn't need — without it, just carry on.
+        try {
+            adapter.cancelDiscovery();
+        } catch (SecurityException ignored) {
+            // no BLUETOOTH_SCAN: nothing to cancel that we started
+        }
 
         BluetoothSocket socket = null;
         try {
             socket = device.createRfcommSocketToServiceRecord(SPP);
             socket.connect();
+        } catch (SecurityException denied) {
+            closeQuietly(socket);
+            throw new Exception("Allow \"Nearby devices\" for Aurora POS in Android settings, then print again.");
         } catch (IOException first) {
             closeQuietly(socket);
             // Many low-cost printers don't publish the SPP record; channel 1 is

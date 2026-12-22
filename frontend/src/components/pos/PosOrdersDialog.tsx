@@ -169,7 +169,7 @@ export function PosOrdersDialog({ onClose }: Props) {
         </button>
       </div>
 
-      <div className="flex items-center gap-4 border-b border-border px-3 py-2 text-xs text-muted-foreground md:px-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-3 py-2 text-xs text-muted-foreground md:px-4">
         <span>
           {summary.count} order{summary.count === 1 ? '' : 's'}
           {date ? '' : ' (all days)'}
@@ -177,7 +177,7 @@ export function PosOrdersDialog({ onClose }: Props) {
         <span>
           Paid: <strong className="text-foreground tabular-nums">{money(summary.paid_total)}</strong>
         </span>
-        {notice && <span className="font-semibold text-foreground">{notice}</span>}
+        {notice && <span className="min-w-0 flex-1 break-words font-semibold text-foreground">{notice}</span>}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
