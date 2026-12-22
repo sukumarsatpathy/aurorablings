@@ -77,8 +77,12 @@ export function ReceiptPanel({ orderId, orderNumber, state, customerPhone, onDon
     try {
       await printOrderReceipt(orderId);
       setPrinted((n) => n + 1);
-    } catch {
-      setPrintError('Could not print. Check the printer and press Print again.');
+    } catch (err) {
+      setPrintError(
+        err instanceof Error && err.message && !('response' in err)
+          ? err.message
+          : 'Could not print. Check the printer and press Print again.',
+      );
     } finally {
       setPrinting(false);
     }
@@ -163,12 +167,12 @@ export function ReceiptPanel({ orderId, orderNumber, state, customerPhone, onDon
         onClick={() => void print()}
         disabled={printing}
       >
-        {printing ? 'Printing…' : printed > 0 ? 'Print again (duplicate)' : 'Print receipt'}
+        {printing ? 'Printing…' : printed > 0 ? 'Print again' : 'Print receipt'}
       </button>
       {printError && <p className="mt-2 text-xs font-semibold text-destructive">{printError}</p>}
       <label className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
         <input type="checkbox" checked={autoPrint} onChange={(e) => toggleAutoPrint(e.target.checked)} />
-        Print automatically after every sale on this computer
+        Print automatically after every sale on this device
       </label>
 
       <div className="mt-4 grid grid-cols-3 gap-2">

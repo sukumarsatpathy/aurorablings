@@ -1,5 +1,8 @@
 import { receiptService, type ReceiptData } from '@/services/api/pos';
 
+import { receiptEscPos } from './escpos';
+import { nativePrintAvailable, printBytes } from './nativePrinter';
+
 /**
  * 80 mm thermal receipt (TVS MLP-360, 3-inch roll).
  *
@@ -122,7 +125,6 @@ function receiptBody(r: ReceiptData): string {
     .join('');
 
   return `<section class="receipt">
-    ${r.is_duplicate ? `<div class="dup">DUPLICATE COPY${r.copy_number ? ` (${r.copy_number})` : ''}</div>` : ''}
     <div class="center">
       <div class="brand">${esc(s.name)}</div>
       ${s.tagline ? `<div>${esc(s.tagline)}</div>` : ''}
@@ -184,7 +186,6 @@ const STYLES = `
   .rule2 { border-top: 2px solid #000; margin: 1.5mm 0; }
   .gap { margin-top: 2mm; font-weight: 700; }
   .qr { width: 34mm; height: 34mm; margin: 1mm auto; image-rendering: pixelated; }
-  .dup { text-align: center; font-weight: 900; font-size: 13px; border: 2px solid #000; padding: 1mm; margin-bottom: 2mm; }
   table { width: 100%; border-collapse: collapse; }
   th { font-weight: 700; text-align: left; border-bottom: 1px dashed #000; padding: 0 0 1mm; }
   td { vertical-align: top; padding: 0.6mm 0; }
@@ -200,8 +201,15 @@ export function receiptHtml(receipts: ReceiptData[]): string {
     <style>${STYLES}</style></head><body>${receipts.map(receiptBody).join('')}</body></html>`;
 }
 
-/** Send one or more receipts to the printer. Resolves once the print call returns. */
+/**
+ * Send one or more receipts to the printer. Resolves once the print call returns.
+ *
+ * Inside the Android app the receipt goes straight to the chosen thermal
+ * printer as ESC/POS (a WebView can't print). Everywhere else — the laptop's
+ * Chrome, the iOS app's print sheet — through the browser's print.
+ */
 export function printReceipts(receipts: ReceiptData[]): Promise<void> {
+  if (nativePrintAvailable()) return printBytes(receiptEscPos(receipts));
   return new Promise((resolve, reject) => {
     const frame = document.createElement('iframe');
     frame.setAttribute('aria-hidden', 'true');
@@ -236,8 +244,9 @@ export function printReceipts(receipts: ReceiptData[]): Promise<void> {
 }
 
 /**
- * Print one order's receipt: logs the print on the server (which decides
- * original vs duplicate), then sends it to the printer.
+ * Print one order's receipt: logs the print on the server (the print count is
+ * kept for the record), then sends it to the printer. Reprints look exactly
+ * like the first print — no "duplicate copy" mark.
  *
  * ``warnIfNotShipped``: for the admin order page. A shipped order's receipt goes
  * in the parcel with the courier and AWB on it — printing before a courier is

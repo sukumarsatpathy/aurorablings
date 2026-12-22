@@ -97,10 +97,12 @@ export function PosOrdersDialog({ onClose }: Props) {
       const receipt = await printOrderReceipt(row.id, { warnIfNotShipped: row.channel === 'online' });
       if (receipt) {
         setRows((old) => old.map((r) => (r.id === row.id ? { ...r, print_count: r.print_count + 1 } : r)));
-        setNotice(receipt.is_duplicate ? `Printed duplicate copy (${receipt.copy_number}).` : 'Receipt printed.');
+        setNotice(receipt.is_duplicate ? 'Receipt printed again.' : 'Receipt printed.');
       }
     } catch (err) {
-      setNotice(apiError(err, 'Could not print. Check the printer and try again.'));
+      // A printer error (from the app's printer) says what to do; an API error has a detail.
+      const printerMessage = err instanceof Error && !('response' in err) ? err.message : '';
+      setNotice(printerMessage || apiError(err, 'Could not print. Check the printer and try again.'));
     } finally {
       setBusyId('');
     }
@@ -215,7 +217,7 @@ export function PosOrdersDialog({ onClose }: Props) {
                     disabled={!row.printable || busyId === row.id}
                     onClick={() => void print(row)}
                     className="rounded-lg border-2 border-primary px-3 py-1.5 text-xs font-semibold text-primary disabled:opacity-40"
-                    title={row.print_count ? `Printed ${row.print_count}× — next copy is a duplicate` : 'Print the 80 mm receipt'}
+                    title={row.print_count ? `Printed ${row.print_count}× already` : 'Print the 80 mm receipt'}
                   >
                     {busyId === row.id ? 'Printing…' : row.print_count ? `Reprint (${row.print_count})` : 'Print receipt'}
                   </button>

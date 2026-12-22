@@ -628,7 +628,7 @@ export const Orders: React.FC = () => {
   const handlePrintReceipt = async (orderId: string) => {
     try {
       const receipt = await printOrderReceipt(orderId, { warnIfNotShipped: true });
-      if (receipt?.is_duplicate) pushToast('success', `Printed duplicate copy (${receipt.copy_number}).`);
+      if (receipt?.is_duplicate) pushToast('success', 'Receipt printed again.');
     } catch (error: any) {
       pushToast('error', error?.response?.data?.detail || 'Could not print the receipt.');
     }

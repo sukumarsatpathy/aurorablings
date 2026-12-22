@@ -21,7 +21,9 @@ import { ShiftGate } from '@/components/pos/ShiftGate';
 import { HamperTill } from '@/components/pos/HamperTill';
 import { BookingsDialog } from '@/components/pos/BookingsDialog';
 import { LineEditDialog } from '@/components/pos/LineEditDialog';
+import { PrinterDialog } from '@/components/pos/PrinterDialog';
 import { useBranding } from '@/hooks/useBranding';
+import { CHOOSE_PRINTER_EVENT, getPrinter, nativePrintAvailable } from '@/lib/receipt/nativePrinter';
 import { scanBeep, useBarcodeScanner } from '@/hooks/useBarcodeScanner';
 import { usePosCart } from '@/hooks/usePosCart';
 import { usePosShift } from '@/hooks/usePosShift';
@@ -82,6 +84,16 @@ export function PosPage() {
   const [expensesOpen, setExpensesOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
   const [bookingsOpen, setBookingsOpen] = useState(false);
+  // Android app: this phone's receipt printer (Bluetooth / Wi-Fi). Opened from
+  // the header, or by a print that has no printer chosen yet.
+  const canPrintDirect = nativePrintAvailable();
+  const [printerOpen, setPrinterOpen] = useState(false);
+  const [printerName, setPrinterName] = useState(() => getPrinter()?.name || '');
+  useEffect(() => {
+    const open = () => setPrinterOpen(true);
+    window.addEventListener(CHOOSE_PRINTER_EVENT, open);
+    return () => window.removeEventListener(CHOOSE_PRINTER_EVENT, open);
+  }, []);
   // The cart line being edited (price for this sale / switch variant / edit product).
   const [editingVariantId, setEditingVariantId] = useState<string | null>(null);
   const editingEntry = editingVariantId ? cart.entries.find((e) => e.row.variant_id === editingVariantId) || null : null;
@@ -388,8 +400,11 @@ export function PosPage() {
   return (
     // dvh, not vh: on phones 100vh is taller than the visible screen (it
     // ignores the browser's address bar), which pushed the bottom off screen.
-    <div className="flex h-dvh flex-col">
-      <header className="flex items-center gap-3 border-b border-border bg-card px-3 py-2 md:gap-4 md:px-4 md:py-3">
+    // overflow-x-hidden + min-w-0 children: nothing in the till may be wider
+    // than the phone. One wide row makes the phone's browser widen the whole
+    // page, and every screen (till, Orders, payment) then runs off the edge.
+    <div className="flex h-dvh w-full flex-col overflow-x-hidden">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-card px-3 py-2 md:px-4 md:py-3 lg:flex-nowrap lg:gap-4">
         {/* The configured logo, falling back to the brand name as text. The
             fallback matters: a counter that renders a broken-image icon because
             the media file moved is worse than one that just says the name. */}
@@ -411,7 +426,9 @@ export function PosPage() {
         >
           ← Admin
         </Link>
-        <span className="ml-auto flex items-center gap-4 text-xs text-muted-foreground tabular-nums">
+        {/* On a phone the buttons get their own row, which scrolls sideways if
+            it still doesn't fit; on a wide screen (laptop) they sit on the right. */}
+        <span className="order-last -mx-3 flex w-[calc(100%+1.5rem)] min-w-0 items-center gap-2 overflow-x-auto px-3 text-xs text-muted-foreground tabular-nums md:-mx-4 md:w-[calc(100%+2rem)] md:px-4 lg:order-none lg:mx-0 lg:ml-auto lg:w-auto lg:gap-4 lg:overflow-visible lg:px-0 [&>*]:shrink-0">
           <span className="hidden sm:inline">Drawer: ₹{Number(shift.expected_cash_now).toLocaleString('en-IN')}</span>
           {shift.part_paid_orders.length > 0 && (
             <span className="rounded-full bg-amber-500/10 px-3 py-1 font-semibold text-amber-600">
@@ -433,6 +450,16 @@ export function PosPage() {
           >
             Orders
           </button>
+          {canPrintDirect && (
+            <button
+              type="button"
+              onClick={() => setPrinterOpen(true)}
+              title={printerName ? `Receipt printer: ${printerName}` : 'Choose the receipt printer for this phone'}
+              className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold ${printerName ? 'border-border text-foreground' : 'border-amber-400 bg-amber-50 text-amber-800'}`}
+            >
+              {printerName ? 'Printer' : 'Set printer'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setBookingsOpen(true)}
@@ -462,6 +489,15 @@ export function PosPage() {
       </header>
 
       {ordersOpen && <PosOrdersDialog onClose={() => setOrdersOpen(false)} />}
+
+      {printerOpen && (
+        <PrinterDialog
+          onClose={() => {
+            setPrinterOpen(false);
+            setPrinterName(getPrinter()?.name || '');
+          }}
+        />
+      )}
 
       {editingEntry && !order && (
         <LineEditDialog
@@ -644,7 +680,7 @@ export function PosPage() {
           </button>
         ))}
       </div>
-      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-1 overflow-hidden md:grid-cols-[1.35fr_1fr]">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-1 overflow-hidden md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <div
           className={`${mobileView === 'products' ? 'block' : 'hidden'} min-h-0 overflow-hidden border-r border-border md:block`}
         >

@@ -78,7 +78,7 @@ export function CartPanel({
             return (
             <div
               key={row.variant_id}
-              className="grid grid-cols-[auto_1fr_auto] gap-x-3 border-b border-border/60 p-4"
+              className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 border-b border-border/60 p-4"
             >
               {/*
                 A thumbnail in the cart is the check staff make before taking
@@ -95,8 +95,8 @@ export function CartPanel({
                   />
                 )}
               </span>
-              <div>
-                <p className="text-sm font-semibold leading-tight">{row.product_name}</p>
+              <div className="min-w-0">
+                <p className="break-words text-sm font-semibold leading-tight">{row.product_name}</p>
                 <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
                   {row.sku} ·{' '}
                   {priceOverride ? (
@@ -108,7 +108,7 @@ export function CartPanel({
                     money(row.price)
                   )}
                 </p>
-                <div className="mt-2 flex items-center gap-1">
+                <div className="mt-2 flex flex-wrap items-center gap-1">
                   <button
                     type="button"
                     aria-label="Decrease"

@@ -5,11 +5,14 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.util.Base64;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+
+import org.json.JSONObject;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
@@ -31,7 +34,9 @@ import com.getcapacitor.BridgeWebViewClient;
  *  - Invoice PDFs and other /api or /media files open in the browser (which can
  *    print and share them) instead of a blank WebView. wa.me, upi:// and other
  *    sites already go to their own apps via Capacitor's allowNavigation rules.
- *  - A tiny JS hook (window.AuroraPos) lets the offline page retry.
+ *  - A tiny JS hook (window.AuroraPos) lets the offline page retry, and prints
+ *    receipts straight to a Bluetooth or network thermal printer
+ *    (ReceiptPrinter) — a WebView's window.print() does nothing on Android.
  *
  * Camera access for the barcode camera needs no code here: the CAMERA
  * permission in the manifest plus Capacitor's WebChromeClient prompt for it.
@@ -40,6 +45,7 @@ public class MainActivity extends BridgeActivity {
 
     private static final long DOUBLE_BACK_WINDOW_MS = 2000;
     private long lastBackAt = 0;
+    private ReceiptPrinter receiptPrinter;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -58,6 +64,7 @@ public class MainActivity extends BridgeActivity {
 
         bridge.setWebViewClient(new PosWebViewClient(bridge));
         webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, length) -> openExternally(Uri.parse(url)));
+        receiptPrinter = new ReceiptPrinter(this);
         webView.addJavascriptInterface(new PosJsHook(), "AuroraPos");
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -139,6 +146,34 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public String version() {
             return BuildConfig.VERSION_NAME;
+        }
+
+        /** Paired Bluetooth devices as JSON — see ReceiptPrinter.pairedPrinters. */
+        @JavascriptInterface
+        public String bluetoothPrinters() {
+            return receiptPrinter.pairedPrinters();
+        }
+
+        /**
+         * Print ESC/POS bytes (base64) to target ("bt:<MAC>" or "tcp:<host>:<port>")
+         * off the UI thread. The result comes back as
+         * window.__auroraPrintResult(jobId, ok, message).
+         */
+        @JavascriptInterface
+        public void printEscPos(final String jobId, final String target, final String base64) {
+            new Thread(() -> {
+                boolean ok = true;
+                String message = "";
+                try {
+                    receiptPrinter.print(target, Base64.decode(base64, Base64.DEFAULT));
+                } catch (Exception e) {
+                    ok = false;
+                    message = e.getMessage() == null ? "The printer did not respond." : e.getMessage();
+                }
+                final String js = "window.__auroraPrintResult && window.__auroraPrintResult("
+                        + JSONObject.quote(jobId) + "," + ok + "," + JSONObject.quote(message) + ")";
+                runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(js, null));
+            }, "receipt-print").start();
         }
     }
 }
