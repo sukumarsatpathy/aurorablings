@@ -23,7 +23,7 @@ from django.core.validators import MinValueValidator, MaxValueValidator
 
 from core.models import SoftDeleteModel, BaseModel
 from core.image_optimization import compress_image, generate_responsive_variants
-from .managers import PublishedManager, ActiveCategoryManager
+from .managers import PublishedManager, StorefrontManager, ActiveCategoryManager
 from .label_papers import DEFAULT_LABEL_PAPER, LabelPaper
 
 
@@ -49,6 +49,10 @@ class Category(BaseModel):
     image     = models.ImageField(upload_to="categories/", blank=True, null=True)
     description = models.TextField(blank=True)
     is_active = models.BooleanField(default=True, db_index=True)
+    # Off = this category, its sub-categories and all their products are hidden
+    # from the storefront. They stay usable in admin, POS, stock and as gift
+    # hamper boxes. Separate from is_active, which only hides the category name.
+    show_on_website = models.BooleanField(default=True)
     sort_order = models.PositiveSmallIntegerField(default=0)
     # Which label roll this category's products are printed on (label_papers).
     label_paper = models.CharField(
@@ -68,6 +72,15 @@ class Category(BaseModel):
         if not self.slug:
             self.slug = slugify(self.name)
         super().save(*args, **kwargs)
+
+    @classmethod
+    def hidden_from_website(cls):
+        """Categories hidden from shoppers: switched off, or under one that is."""
+        return cls.all_objects.filter(
+            models.Q(show_on_website=False)
+            | models.Q(parent__show_on_website=False)
+            | models.Q(parent__parent__show_on_website=False)
+        )
 
     @property
     def full_path(self) -> str:
@@ -176,6 +189,7 @@ class Product(SoftDeleteModel):
 
     # ── Managers ──────────────────────────────────────────────
     published   = PublishedManager()    # active + not deleted
+    storefront  = StorefrontManager()   # published, minus hidden categories
     all_objects = models.Manager()      # unfiltered
 
     class Meta:

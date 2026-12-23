@@ -1,5 +1,4 @@
 import React, { Suspense, lazy, useRef } from 'react';
-import { useScrollReveal } from '@/animations/useScrollReveal';
 import { usePromoBanners } from '@/hooks/usePromoBanners';
 import PromoBannerGrid from '@/components/promo/PromoBannerGrid/PromoBannerGrid';
 import CategoryShowcase from '@/components/storefront/CategoryShowcase/CategoryShowcase';
@@ -9,9 +8,7 @@ const LazyDualPromoBanner = lazy(() => import('@/components/promo/DualPromoBanne
 const LazyDealSection = lazy(() =>
   import('@/components/storefront/Deals/DealSection').then((mod) => ({ default: mod.DealSection }))
 );
-const LazyNewArrivalsSection = lazy(() =>
-  import('@/components/storefront/NewArrivals/NewArrivalsSection').then((mod) => ({ default: mod.NewArrivalsSection }))
-);
+const LazyCategoryBoxes = lazy(() => import('@/components/storefront/CategoryBoxes/CategoryBoxes'));
 
 export const HomePage: React.FC = () => {
   const { banners, loading } = usePromoBanners();
@@ -19,7 +16,6 @@ export const HomePage: React.FC = () => {
   const categoryRef = useRef<HTMLElement>(null);
   const dualBannerRef = useRef<HTMLElement>(null);
   const dealRef = useRef<HTMLElement>(null);
-  const newArrivalsRef = useRef<HTMLElement>(null);
 
   // The hero is deliberately NOT scroll-revealed.
   //
@@ -29,13 +25,9 @@ export const HomePage: React.FC = () => {
   // means the LCP element does not paint for ~1s longer than it needs to —
   // LCP is measured on actual paint, so this was directly inflating it.
   //
-  // Below-the-fold sections keep their reveals: they cost nothing there.
-  //
-  // Categories, deals and the dual banners animate their own contents, so they
-  // get no section-level reveal here: stacking two fades (section + contents)
-  // is what left whole sections blank or ghosted while scrolling.
-  useScrollReveal(newArrivalsRef, { type: 'fade-up', duration: 0.6, threshold: 0.1, once: true });
-
+  // The sections below get no section-level reveal either: categories, deals and
+  // the dual banners animate their own contents, and stacking two fades is what
+  // left whole sections blank or ghosted while scrolling.
   return (
     <div className="w-full bg-transparent">
       {/* The banners carry their headline as artwork, so the page's one <h1> is
@@ -70,14 +62,14 @@ export const HomePage: React.FC = () => {
         </Suspense>
       </section>
 
-      {/* New Arrivals (Blueberry style) */}
-      <section ref={newArrivalsRef}>
+      {/* One light-coloured box per category */}
+      <section>
         <Suspense fallback={<div className="h-96 bg-muted/20 rounded-2xl animate-pulse" />}>
-          <LazyNewArrivalsSection />
+          <LazyCategoryBoxes />
         </Suspense>
       </section>
 
-      {/* Feature Highlights (Template style, below New Arrivals) */}
+      {/* Feature Highlights (Template style, below the category boxes) */}
       <section className="py-16">
         <div className="container mx-auto px-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
           <div className="rounded-3xl border border-border bg-white/80 backdrop-blur-sm px-6 py-8 text-center">

@@ -78,8 +78,11 @@ def _warehouse_stock_subquery():
 # ─────────────────────────────────────────────────────────────
 
 def get_all_categories(*, active_only: bool = True, latest_first: bool = False) -> QuerySet:
+    """`active_only` = what shoppers see: active and not hidden from the website."""
     qs = Category.all_objects if not active_only else Category.objects
-    qs = qs.select_related("parent").prefetch_related("children")
+    qs = qs.select_related("parent__parent").prefetch_related("children")
+    if active_only:
+        qs = qs.exclude(id__in=Category.hidden_from_website().values("id"))
     if latest_first:
         qs = qs.order_by("-created_at")
     return qs
@@ -122,7 +125,7 @@ def get_brand_by_id(brand_id) -> Brand | None:
 # ─────────────────────────────────────────────────────────────
 
 def get_product_by_id(product_id, *, published_only: bool = False) -> Product | None:
-    manager = Product.published if published_only else Product.all_objects
+    manager = Product.storefront if published_only else Product.all_objects
     try:
         return (
             manager
@@ -141,7 +144,7 @@ def get_product_by_id(product_id, *, published_only: bool = False) -> Product | 
 
 
 def get_product_by_slug(slug: str, *, published_only: bool = True) -> Product | None:
-    manager = Product.published if published_only else Product.all_objects
+    manager = Product.storefront if published_only else Product.all_objects
     try:
         return (
             manager
@@ -187,7 +190,7 @@ def get_product_list(
     Composable product list query used by ListProductView and filters.
     All parameters are optional — combine as needed.
     """
-    manager = Product.published if published_only else Product.all_objects
+    manager = Product.storefront if published_only else Product.all_objects
     qs = manager.select_related("category", "brand").annotate(
         image_count=_image_count_subquery(),
         warehouse_stock_total=_warehouse_stock_subquery(),
@@ -267,7 +270,7 @@ def get_deal_products(*, limit: int = 10) -> QuerySet:
 
     # Annotated version to get max discount percentage
     # Discount % = ((price - offer_price) / price) * 100
-    qs = Product.published.filter(
+    qs = Product.storefront.filter(
         variants__id__in=active_variants.values_list('id', flat=True)
     ).annotate(
         max_discount=Max(

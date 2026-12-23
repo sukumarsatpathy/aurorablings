@@ -55,7 +55,7 @@ const CategoryShowcase: React.FC = () => {
                 // Shoppable categories first; "Coming Soon" / empty ones after (stable sort).
                 const isComingSoon = (c: (typeof raw)[number]) => !!c.is_coming_soon || !(c.product_count || 0);
                 const mapped: Category[] = raw
-                    .filter(c => c.is_active)
+                    .filter(c => c.is_active && c.visible_on_website !== false)
                     .sort((a, b) => Number(isComingSoon(a)) - Number(isComingSoon(b)))
                     .map((c, idx) => ({
                         id: c.id,

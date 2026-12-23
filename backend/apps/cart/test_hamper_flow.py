@@ -506,3 +506,132 @@ class WebsiteCheckoutRulesTests(HamperFixture):
         services.add_item(cart=self.cart, variant_id=self.earring.id, quantity=1)
         order, _ = self._checkout(delivery_date=None)
         self.assertIsNone(order.requested_delivery_date)
+
+
+# ─────────────────────────────────────────────────────────────
+class GiftPackagingTests(HamperFixture):
+    """The cart page's "Pack my order as a gift hamper" (decided 2026-12-23)."""
+
+    def setUp(self):
+        super().setUp()
+        self.client = APIClient()
+        self.client.credentials(HTTP_X_CART_TOKEN="guest-hamper")
+
+    def add(self, *pairs):
+        for variant, qty in pairs:
+            services.add_item(cart=self.cart, variant_id=variant.id, quantity=qty)
+
+    def options(self, hamper=None):
+        params = {"hamper_id": str(hamper.id)} if hamper else {}
+        response = self.client.get("/api/v1/cart/hampers/options/", params)
+        self.assertEqual(response.status_code, 200, response.data)
+        return response.data["data"]
+
+    def quantities(self):
+        return {
+            (i.variant.sku, bool(i.hamper_id)): i.quantity
+            for i in CartItem.objects.filter(cart=self.cart).select_related("variant")
+        }
+
+    def test_offers_every_box_that_holds_it_all_smallest_first(self):
+        self.add((self.earring, 1), (self.clutcher, 1))
+        rows = self.options()
+        self.assertEqual([r["name"] for r in rows], ["Small Hamper", "Medium Hamper"])
+        self.assertTrue(all(r["fits_all"] for r in rows))
+        self.assertEqual(rows[1]["room_left"][0]["remaining"], 1)
+
+    def test_leaves_out_boxes_that_are_too_small_or_sold_out(self):
+        self.add((self.earring, 2))
+        self.assertEqual([r["name"] for r in self.options()], ["Medium Hamper"])
+        self._set_stock(self.box_m, 0)
+        rows = self.options()
+        self.assertEqual([r["name"] for r in rows], ["Small Hamper"])
+        self.assertFalse(rows[0]["fits_all"])
+        self.assertEqual(rows[0]["outside"][0]["quantity"], 1)
+
+    def test_nothing_offered_when_no_box_takes_any_item_or_cart_is_empty_or_switched_off(self):
+        self.assertEqual(self.options(), [])
+        self.add((self.bangle, 2))
+        self.assertEqual(self.options(), [])
+        self.add((self.earring, 1))
+        self.assertTrue(self.options())
+        AppSetting.objects.filter(key="hampers_enabled").update(value="false")
+        cache.clear()
+        self.assertEqual(self.options(), [])
+
+    def test_box_details_come_from_its_product(self):
+        product = self.box_s.product
+        product.description = "<p>- Chocolates<br>- Fairy Lights &amp; card</p>"
+        product.save(update_fields=["description"])
+        product.info_items.create(title="Dimensions", value="8 x 8 x 2 inches")
+        self.add((self.earring, 1))
+        row = self.options()[0]
+        self.assertEqual(row["included"], ["Chocolates", "Fairy Lights & card"])
+        self.assertEqual(row["info"], [{"title": "Dimensions", "value": "8 x 8 x 2 inches"}])
+
+    def test_choosing_a_box_packs_the_cart_and_changing_it_keeps_the_message(self):
+        self.add((self.earring, 1), (self.clutcher, 1))
+        r = self.client.post("/api/v1/cart/hampers/gift/", {"template_id": str(self.small.id)}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["data"]["items"], [])
+        hamper = CartHamper.objects.get(cart=self.cart)
+        hampers.set_gift_message(cart=self.cart, hamper_id=hamper.id, message="With love")
+        self.add((self.earring, 1))
+
+        self.assertEqual([(o["name"], o["is_current"], o["fits_all"]) for o in self.options(hamper)],
+                         [("Small Hamper", True, False), ("Medium Hamper", False, True)])
+        r = self.client.post("/api/v1/cart/hampers/gift/", {
+            "template_id": str(self.medium.id), "hamper_id": str(hamper.id),
+        }, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        hamper.refresh_from_db()
+        self.assertEqual((hamper.template, hamper.gift_message), (self.medium, "With love"))
+        self.assertEqual(self.quantities(), {("BOX-M", True): 1, ("EAR-1", True): 2, ("CLU-1", True): 1})
+        self.assertEqual(self.cart.subtotal, Decimal("1049.00"))   # 299 + 600 + 150
+
+        hampers.remove_hamper(cart=self.cart, hamper_id=hamper.id)
+        self.assertEqual(self.quantities(), {("EAR-1", False): 2, ("CLU-1", False): 1})
+
+    def test_what_does_not_fit_stays_outside(self):
+        self.add((self.earring, 3), (self.bangle, 1))
+        hampers.gift_wrap(cart=self.cart, template_id=self.medium.id)
+        self.assertEqual(self.quantities(), {
+            ("BOX-M", True): 1, ("EAR-1", True): 2, ("EAR-1", False): 1, ("BAN-1", False): 1,
+        })
+
+    def test_a_box_that_takes_nothing_changes_nothing(self):
+        self.add((self.bangle, 1))
+        with self.assertRaises(ValidationError):
+            hampers.gift_wrap(cart=self.cart, template_id=self.small.id)
+        self.assertEqual(self.quantities(), {("BAN-1", False): 1})
+        self.assertFalse(CartHamper.objects.filter(cart=self.cart).exists())
+
+    def test_quantity_of_a_packed_item(self):
+        self.add((self.earring, 1), (self.clutcher, 1))
+        hamper = hampers.gift_wrap(cart=self.cart, template_id=self.medium.id)
+        item = hamper.items.get(variant=self.earring)
+        url = f"/api/v1/cart/hampers/{hamper.id}/items/{item.id}/"
+
+        self.assertEqual(self.client.patch(url, {"quantity": 2}, format="json").status_code, 200)
+        self.assertEqual(self.quantities()[("EAR-1", True)], 2)
+        # No room for a third: it is still bought, outside the box.
+        self.client.patch(url, {"quantity": 3}, format="json")
+        self.assertEqual((self.quantities()[("EAR-1", True)], self.quantities()[("EAR-1", False)]), (2, 1))
+        self.client.patch(url, {"quantity": 1}, format="json")
+        self.assertEqual(self.quantities()[("EAR-1", True)], 1)
+        self.assertEqual(self.client.patch(url, {"quantity": 0}, format="json").status_code, 400)
+        # Stock counts packed and loose units together: 1 packed + 1 loose + 9 more > 10.
+        self.assertEqual(self.client.patch(url, {"quantity": 10}, format="json").status_code, 400)
+
+    def test_another_shoppers_hamper_is_not_reachable(self):
+        self.add((self.earring, 1))
+        hamper = hampers.gift_wrap(cart=self.cart, template_id=self.small.id)
+        item = hamper.items.get(variant=self.earring)
+        other = APIClient()
+        other.credentials(HTTP_X_CART_TOKEN="someone-else")
+        services_cart = Cart.objects.create(session_key="someone-else")
+        services.add_item(cart=services_cart, variant_id=self.clutcher.id, quantity=1)
+        self.assertEqual(
+            other.get("/api/v1/cart/hampers/options/", {"hamper_id": str(hamper.id)}).status_code, 404)
+        self.assertEqual(
+            other.patch(f"/api/v1/cart/hampers/{hamper.id}/items/{item.id}/", {"quantity": 2}, format="json").status_code, 404)

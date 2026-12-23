@@ -15,7 +15,7 @@ from .models import (
 
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
-    list_display  = ["name", "parent", "label_paper", "is_active", "sort_order", "created_at"]
+    list_display  = ["name", "parent", "label_paper", "is_active", "show_on_website", "sort_order", "created_at"]
     list_filter   = ["is_active", "label_paper", "parent"]
     search_fields = ["name", "slug"]
     prepopulated_fields = {"slug": ("name",)}

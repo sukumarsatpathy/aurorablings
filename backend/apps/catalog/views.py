@@ -117,7 +117,8 @@ class CategoryViewSet(BaseViewSet):
 
     def retrieve(self, request, pk=None):
         cat = selectors.get_category_by_id(pk)
-        if not cat:
+        hidden = cat and Category.hidden_from_website().filter(id=cat.id).exists()
+        if not cat or (hidden and not _is_catalog_staff(request.user)):
             raise NotFoundError("Category not found.")
         return self.ok(data=CategorySerializer(cat).data)
 
@@ -511,7 +512,7 @@ class ProductViewSet(BaseViewSet):
         show a shopper.
         """
         product = (
-            Product.published
+            Product.storefront
             .filter(pk=pk)
             .prefetch_related("media__attribute_values")
             .first()

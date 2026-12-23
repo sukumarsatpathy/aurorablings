@@ -8,6 +8,7 @@ import { useSectionTransition } from '@/animations/useSectionTransition';
 import { useStagger } from '@/animations/useStagger';
 import cartService, { type CartCouponSummary, type CartHamper } from '@/services/api/cart';
 import { HamperCartBlock } from '@/components/storefront/hampers/HamperCartBlock';
+import { GiftPackagingPanel } from '@/components/storefront/hampers/GiftPackagingPanel';
 import { useAddressAutoFill } from '@/hooks/useAddressAutoFill';
 import { AvailableCouponsPanel } from '@/components/storefront/coupons/AvailableCouponsPanel';
 import { FreeShippingProgress } from '@/components/storefront/FreeShippingProgress';
@@ -49,6 +50,7 @@ export const CartPage: React.FC = () => {
   const [hampers, setHampers] = useState<CartHamper[]>([]);
   const [serverSubtotal, setServerSubtotal] = useState<number | null>(null);
   const [cartLoading, setCartLoading] = useState(true);
+  const [giftBoxPending, setGiftBoxPending] = useState(false);
   const [couponOpen, setCouponOpen] = useState(false);
   const [couponCode, setCouponCode] = useState('');
   const [appliedCouponCode, setAppliedCouponCode] = useState('');
@@ -163,7 +165,15 @@ export const CartPage: React.FC = () => {
   const hamperSubtotal = useMemo(() => hampers.reduce((acc, h) => acc + Number(h.total || 0), 0), [hampers]);
   const subtotal = serverSubtotal ?? looseSubtotal + hamperSubtotal;
   const hamperBlocker = hampers.find((h) => h.is_empty || h.is_over_capacity || !h.template.is_active);
-  const canCheckout = !hamperBlocker;
+  const canCheckout = !hamperBlocker && !giftBoxPending;
+  const checkoutHint = giftBoxPending
+    ? 'Choose a gift box, or untick the gift option.'
+    : `Fix your ${hamperBlocker?.template.name} first.`;
+  const looseUnits = items.reduce((acc, item) => acc + item.quantity, 0);
+  const giftCartKey = [
+    ...items.map((item) => `${item.id}:${item.quantity}`),
+    ...hampers.map((h) => `${h.id}:${h.template.id}:${h.items.map((i) => `${i.id}x${i.quantity}`).join('+')}`),
+  ].join('|');
   const lineCount = items.length + hampers.length;
 
   // Any change made through a hamper block returns the full cart.
@@ -520,7 +530,7 @@ export const CartPage: React.FC = () => {
                   <Button disabled className="h-12 w-full rounded-xl">
                     Check Out <ArrowRight size={16} />
                   </Button>
-                  <p className="text-xs text-red-600">Fix your {hamperBlocker?.template.name} first.</p>
+                  <p className="text-xs text-red-600">{checkoutHint}</p>
                 </div>
               )}
             </div>
@@ -533,6 +543,7 @@ export const CartPage: React.FC = () => {
                 key={hamper.id}
                 hamper={hamper}
                 hasLooseItems={items.length > 0}
+                hideBoxSelect={hampers.length === 1}
                 onChange={applyCartResponse}
               />
             ))}
@@ -665,6 +676,15 @@ export const CartPage: React.FC = () => {
                 </table>
               </div>
             </div>
+            {hampers.length <= 1 ? (
+              <GiftPackagingPanel
+                hamper={hampers[0] ?? null}
+                looseUnits={looseUnits}
+                cartKey={giftCartKey}
+                onChange={applyCartResponse}
+                onPendingChange={setGiftBoxPending}
+              />
+            ) : null}
           </section>
         </div>
       </div>
@@ -683,7 +703,7 @@ export const CartPage: React.FC = () => {
             </Link>
           ) : (
             <Button disabled className="h-11 shrink-0 rounded-xl px-5">
-              Fix hamper first
+              {giftBoxPending ? 'Choose a gift box' : 'Fix hamper first'}
             </Button>
           )}
         </div>

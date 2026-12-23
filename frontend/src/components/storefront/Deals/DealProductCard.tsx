@@ -15,6 +15,8 @@ import cartService from '@/services/api/cart';
 
 interface DealProductCardProps {
   product: DealProduct;
+  /** Homepage category boxes: photo fills the frame, no category line, larger button. */
+  compact?: boolean;
 }
 
 interface CardCartState {
@@ -112,7 +114,7 @@ const extractProduct = (payload: unknown): CatalogProductDetail | null => {
 const isUuid = (value: string): boolean =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
-export const DealProductCard: React.FC<DealProductCardProps> = ({ product }) => {
+export const DealProductCard: React.FC<DealProductCardProps> = ({ product, compact = false }) => {
   const [isHovered, setIsHovered] = useState(false);
   const [hoverMediaLoaded, setHoverMediaLoaded] = useState(false);
   const [cardMediaImages, setCardMediaImages] = useState<string[]>([]);
@@ -171,6 +173,7 @@ export const DealProductCard: React.FC<DealProductCardProps> = ({ product }) => 
   const quickInStock = Number(quickVariant?.stock_quantity || product.total_stock || 0) > 0;
   const quickRating = Number(quickViewProduct?.avg_rating || quickViewProduct?.rating || ratingValue || 0);
   const quickReviewCount = Number(quickViewProduct?.review_count || 0);
+  const actionHeight = compact ? 'h-11' : 'h-9';
   const notifyActionClass = 'bg-amber-500 text-white hover:bg-amber-600';
 
   const quickImages = useMemo(() => {
@@ -582,18 +585,24 @@ export const DealProductCard: React.FC<DealProductCardProps> = ({ product }) => 
   return (
     <>
       <div
-        className="group bg-white rounded-[1.4rem] p-3 md:rounded-[2rem] md:p-4 transition-all duration-300 border border-gray-100 flex flex-col h-full"
+        className={`group bg-white transition-all duration-300 flex flex-col h-full ${
+          compact ? 'rounded-[1.4rem] p-2.5' : 'rounded-[1.4rem] p-3 md:rounded-[2rem] md:p-4 border border-gray-100'
+        }`}
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
       >
-        <div className="relative aspect-[1/1] mb-4 md:mb-6 rounded-[1.1rem] md:rounded-[1.5rem] overflow-hidden bg-[#eceff1] p-2.5 md:p-3">
+        <div
+          className={`relative overflow-hidden bg-[#eceff1] ${
+            compact ? 'aspect-[1/0.92] mb-3 rounded-2xl' : 'aspect-[1/1] mb-4 md:mb-6 rounded-[1.1rem] md:rounded-[1.5rem] p-2.5 md:p-3'
+          }`}
+        >
           <Link to={`/product/${product.slug}`} className="block h-full w-full rounded-[1.2rem] overflow-hidden">
             {cardImages.map((image, index) => (
               <OptimizedImage
                 key={`${image}-${index}`}
                 src={image}
                 alt={index === 0 ? product.name : `${product.name} view ${index + 1}`}
-                className={`absolute inset-0 h-full w-full object-contain rounded-[1.2rem] transition-opacity duration-300 ${
+                className={`absolute inset-0 h-full w-full transition-opacity duration-300 ${compact ? 'object-cover' : 'object-contain rounded-[1.2rem]'} ${
                   activeCardImageIndex === index ? 'opacity-100' : 'opacity-0'
                 }`}
                 width={800}
@@ -615,7 +624,7 @@ export const DealProductCard: React.FC<DealProductCardProps> = ({ product }) => 
         </div>
 
         <div className="px-1 flex flex-col flex-grow">
-          <div className="mb-2 flex items-center justify-between gap-2">
+          <div className={compact ? 'hidden' : 'mb-2 flex items-center justify-between gap-2'}>
             <span className="truncate text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
               {product.category_name}
             </span>
@@ -623,7 +632,7 @@ export const DealProductCard: React.FC<DealProductCardProps> = ({ product }) => 
           </div>
 
           <Link to={`/product/${product.slug}`} className="block mb-2 md:mb-3">
-            <h3 className="text-sm font-semibold text-gray-900 line-clamp-2 leading-snug hover:text-[#517b4b] transition-colors md:text-[15px]">
+            <h3 className={`text-sm font-semibold text-gray-900 line-clamp-2 leading-snug hover:text-[#517b4b] transition-colors md:text-[15px] ${compact ? 'min-h-[2.75em]' : ''}`}>
               {product.name}
             </h3>
           </Link>
@@ -647,12 +656,12 @@ export const DealProductCard: React.FC<DealProductCardProps> = ({ product }) => 
               {hasMultipleVariants || !cardInStock ? (
                 <Button
                   asChild
-                  className={`h-9 rounded-xl ${cardInStock ? 'bg-[#517b4b] text-white hover:bg-[#42663e]' : notifyActionClass}`}
+                  className={`${actionHeight} rounded-xl ${cardInStock ? 'bg-[#517b4b] text-white hover:bg-[#42663e]' : notifyActionClass}`}
                 >
                   <Link to={`/product/${product.slug}`}>{cardInStock ? 'View Product' : 'Notify Me'}</Link>
                 </Button>
               ) : cardCartState.quantity > 0 ? (
-                <div className="flex h-9 items-center overflow-hidden rounded-xl border border-[#517b4b]/20 bg-[#517b4b]/5">
+                <div className={`flex ${actionHeight} items-center overflow-hidden rounded-xl border border-[#517b4b]/20 bg-[#517b4b]/5`}>
                   <button
                     type="button"
                     onClick={() => void updateCardQuantity(cardCartState.quantity - 1)}
@@ -680,7 +689,7 @@ export const DealProductCard: React.FC<DealProductCardProps> = ({ product }) => 
                   type="button"
                   onClick={() => void handleCardAddToCart()}
                   disabled={cardCartLoading}
-                  className="h-9 rounded-xl bg-[#517b4b] text-white hover:bg-[#42663e]"
+                  className={`${actionHeight} rounded-xl bg-[#517b4b] text-white hover:bg-[#42663e]`}
                 >
                   {cardCartLoading ? 'Adding...' : 'Add to Bag'}
                 </Button>

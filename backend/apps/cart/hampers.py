@@ -30,6 +30,9 @@ swap_box(cart, hamper_id, template_id)          upgrade / downgrade
 remove_hamper(cart, hamper_id)                  contents go back loose
 set_gift_message(cart, hamper_id, message)
 build_hamper(cart, template, contents, ...)     direct build (POS / admin temp carts)
+gift_options(cart, hamper_id=None)              boxes to offer for this cart (no writes)
+gift_wrap(cart, template_id, ...)               put the whole cart into one box
+set_packed_quantity(cart, hamper_id, item_id, quantity)
 hamper_errors(cart)                             checkout blockers
 """
 
@@ -519,6 +522,149 @@ def _merge_pairs(pairs: list[tuple]) -> list[tuple]:
         else:
             merged[variant.id] = (variant, qty)
     return list(merged.values())
+
+
+# ─────────────────────────────────────────────────────────────
+#  Gift packaging — the cart page's "Pack my order as a gift hamper"
+# ─────────────────────────────────────────────────────────────
+
+def _loose_lines(cart: Cart) -> list[CartItem]:
+    return list(
+        CartItem.objects
+        .select_related("variant__product__category__parent")
+        .filter(cart=cart, hamper__isnull=True)
+        .order_by("created_at")
+    )
+
+
+def gift_options(cart: Cart, *, hamper_id=None) -> list[dict]:
+    """
+    Boxes to offer for everything in the cart, smallest first.
+
+    Only boxes that hold it all are offered. When none does, the box that holds
+    the most is offered alone and its fit says what stays outside. The box the
+    cart already uses (`hamper_id`) is always listed so the page can show it.
+    Sold-out boxes are left out. Nothing is written.
+    """
+    from apps.catalog import hampers as catalog_hampers
+
+    current, packed = None, []
+    if hamper_id:
+        try:
+            current = CartHamper.objects.select_related("template").get(id=hamper_id, cart=cart)
+        except (CartHamper.DoesNotExist, ValueError, DjangoValidationError):
+            raise NotFoundError("Hamper not found in this cart.")
+        packed = _contents(current)
+
+    contents = _as_contents(packed + _loose_lines(cart))
+    if not contents:
+        return []
+
+    rows = []
+    for template in catalog_hampers.list_templates(active_only=True):
+        is_current = bool(current and current.template_id == template.id)
+        if not is_current:
+            box = template.box_variant
+            free = int(box.available_quantity) - variant_quantity_in_cart(cart, box.id)
+            if free < 1:
+                continue
+        result = fit(template, contents)
+        rows.append({
+            "template": template,
+            "fit": result,
+            "placed": sum(p["quantity"] for p in result.placed),
+            "is_current": is_current,
+        })
+
+    def size(row):
+        template = row["template"]
+        return (sum(s.quantity for s in template.slots.all()), template.box_variant.effective_price)
+
+    offered = [r for r in rows if r["fit"].fits]
+    if not offered:
+        useful = [r for r in rows if r["placed"]]
+        if useful:
+            most = max(r["placed"] for r in useful)
+            offered = [min((r for r in useful if r["placed"] == most), key=size)]
+    offered += [r for r in rows if r["is_current"] and r not in offered]
+    return sorted(offered, key=size)
+
+
+@transaction.atomic
+def gift_wrap(
+    *, cart: Cart, template_id, hamper_id=None, gift_message: str = "", warehouse_id=None,
+) -> CartHamper:
+    """
+    Put everything in the cart that fits into one box; the rest stays loose.
+
+    With `hamper_id` the existing hamper is re-packed into the chosen box and
+    keeps its gift message. All or nothing: a failure leaves the cart as it was.
+    """
+    template = _get_template(template_id)
+    if hamper_id:
+        hamper = _get_hamper(cart, hamper_id)
+        for line in _contents(hamper):
+            _return_loose(cart, line)
+        swap_box(cart=cart, hamper_id=hamper.id, template_id=template.id, warehouse_id=warehouse_id)
+    else:
+        hamper = add_hamper(
+            cart=cart, template_id=template.id, gift_message=gift_message, warehouse_id=warehouse_id,
+        )
+
+    loose = _loose_lines(cart)
+    room: dict = {}
+    for placed in fit(template, _as_contents(loose)).placed:
+        room[placed["variant"].id] = room.get(placed["variant"].id, 0) + placed["quantity"]
+    lines = [
+        {"item_id": str(line.id), "quantity": room[line.variant_id]}
+        for line in loose if room.get(line.variant_id)
+    ]
+    if not lines:
+        raise ValidationError(f"None of the items in your cart fit the {template.name}.")
+    return pack_items(cart=cart, hamper_id=hamper.id, lines=lines)
+
+
+@transaction.atomic
+def set_packed_quantity(*, cart: Cart, hamper_id, item_id, quantity: int, warehouse_id=None) -> CartHamper:
+    """
+    Change how many of a packed item the customer is buying.
+
+    Units the box has no room for are added to the cart outside the hamper, so
+    the customer is never blocked from buying more.
+    """
+    hamper = _get_hamper(cart, hamper_id)
+    lines = _contents(hamper)
+    line = next((l for l in lines if str(l.id) == str(item_id)), None)
+    if line is None:
+        raise NotFoundError("That item is not packed in this hamper.")
+    quantity = int(quantity)
+    if quantity < 1:
+        raise ValidationError("Quantity must be at least 1. Take the item out instead.")
+
+    extra = quantity - line.quantity
+    if extra <= 0:
+        if extra:
+            line.quantity = quantity
+            line.save(update_fields=["quantity", "updated_at"])
+            cart.touch()
+        return hamper
+
+    _check_stock(line.variant, variant_quantity_in_cart(cart, line.variant_id) + extra, warehouse_id)
+    result = fit(hamper.template, [(line.variant, extra)], used=_used_space(lines))
+    _place(hamper, result, prices={line.variant_id: (line.unit_price, line.compare_at_price)})
+    outside = sum(o["quantity"] for o in result.overflow)
+    if outside:
+        loose = CartItem.objects.filter(cart=cart, variant_id=line.variant_id, hamper__isnull=True).first()
+        if loose:
+            loose.quantity += outside
+            loose.save(update_fields=["quantity", "updated_at"])
+        else:
+            CartItem.objects.create(
+                cart=cart, variant=line.variant, quantity=outside,
+                unit_price=line.unit_price, compare_at_price=line.compare_at_price,
+            )
+    cart.touch()
+    return hamper
 
 
 # ─────────────────────────────────────────────────────────────

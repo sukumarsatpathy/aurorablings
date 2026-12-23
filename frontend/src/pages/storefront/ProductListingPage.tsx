@@ -67,6 +67,7 @@ interface CategoryListItem {
   slug?: string;
   image?: string | null;
   product_count?: number;
+  visible_on_website?: boolean;
   is_active?: boolean;
 }
 
@@ -256,7 +257,10 @@ export const ProductListingPage: React.FC = () => {
         ]);
         setProducts(extractRows(productRes));
         setCatalogCategories(
-          (extractRows(categoryRes) as CategoryListItem[]).filter((item) => item.is_active !== false)
+          (extractRows(categoryRes) as CategoryListItem[]).filter(
+            // Staff get hidden categories from the API too; the shop never shows them.
+            (item) => item.is_active !== false && item.visible_on_website !== false
+          )
         );
       } catch (error) {
         console.error('Failed to load products:', error);

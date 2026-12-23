@@ -10,6 +10,7 @@ interface AboutCategory {
   id: string;
   name: string;
   is_active?: boolean;
+  visible_on_website?: boolean;
 }
 
 export const AboutUsPage: React.FC = () => {
@@ -20,7 +21,7 @@ export const AboutUsPage: React.FC = () => {
       try {
         const rows = (await catalogService.listAllCategories()) as AboutCategory[];
         const names = rows
-          .filter((category) => category.is_active)
+          .filter((category) => category.is_active && category.visible_on_website !== false)
           .map((category) => category.name?.trim())
           .filter((name): name is string => Boolean(name));
         setActiveCategories(names);

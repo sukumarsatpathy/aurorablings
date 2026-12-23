@@ -31,6 +31,10 @@ interface Category {
   parent_name: string | null;
   description: string;
   is_active: boolean;
+  /** Off = category and products hidden from shoppers. */
+  show_on_website?: boolean;
+  /** False when this category or one of its parents is hidden. */
+  visible_on_website?: boolean;
   sort_order: number;
   /** Which barcode label roll this category's products print on. */
   label_paper?: LabelPaperKey;
@@ -43,6 +47,7 @@ interface CategoryFormState {
   parent: string | null;
   description: string;
   is_active: boolean;
+  show_on_website: boolean;
   sort_order: number;
   label_paper: LabelPaperKey;
   image: File | null;
@@ -53,6 +58,7 @@ const DEFAULT_FORM: CategoryFormState = {
   parent: null,
   description: '',
   is_active: true,
+  show_on_website: true,
   sort_order: 0,
   label_paper: DEFAULT_LABEL_PAPER,
   image: null,
@@ -151,6 +157,23 @@ export const CategoryManagement: React.FC = () => {
       cell: (item: Category) => <span className="text-xs font-medium">{item.sort_order}</span>,
     },
     {
+      header: 'Website',
+      accessorKey: 'show_on_website',
+      align: 'center' as const,
+      cell: (item: Category) => {
+        const shown = item.visible_on_website !== false;
+        const viaParent = item.show_on_website !== false && item.visible_on_website === false;
+        return (
+          <Badge
+            variant={shown ? 'surface' : 'outline'}
+            className={shown ? 'text-[10px]' : 'text-[10px] border-amber-200 bg-amber-50 text-amber-800'}
+          >
+            {shown ? 'Shown' : viaParent ? 'Hidden by parent' : 'Hidden'}
+          </Badge>
+        );
+      },
+    },
+    {
       header: 'Status',
       accessorKey: 'is_active',
       align: 'right' as const,
@@ -169,6 +192,7 @@ export const CategoryManagement: React.FC = () => {
       parent: item.parent,
       description: item.description || '',
       is_active: item.is_active,
+      show_on_website: item.show_on_website !== false,
       sort_order: item.sort_order || 0,
       label_paper: labelPaper(item.label_paper).key,
       image: null,
@@ -193,6 +217,7 @@ export const CategoryManagement: React.FC = () => {
     if (formData.parent) data.append('parent', formData.parent);
     data.append('description', formData.description.trim());
     data.append('is_active', String(formData.is_active));
+    data.append('show_on_website', String(formData.show_on_website));
     data.append('sort_order', String(formData.sort_order));
     data.append('label_paper', formData.label_paper);
     if (formData.image) data.append('image', formData.image);
@@ -435,6 +460,22 @@ export const CategoryManagement: React.FC = () => {
                 </label>
               </div>
             </div>
+
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-primary/30 bg-primary/5 p-3">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
+                checked={formData.show_on_website}
+                onChange={(e) => setFormData((prev) => ({ ...prev, show_on_website: e.target.checked }))}
+              />
+              <span>
+                <span className="block text-sm font-semibold text-foreground">Show on website</span>
+                <span className="mt-0.5 block text-xs text-muted-foreground">
+                  When unticked, this category and all its products are hidden from the homepage, shop page, search and
+                  offers, and their direct links stop working. They still work in the POS, in stock and as gift hamper boxes.
+                </span>
+              </span>
+            </label>
           </div>
 
           <ModalFooter>

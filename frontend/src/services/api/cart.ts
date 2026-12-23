@@ -84,6 +84,17 @@ export interface HamperFit {
   suggested_template: { id: string; name: string; slug: string; box_price?: string } | null;
 }
 
+/** A box offered on the cart page for everything in the cart. */
+export interface GiftBoxOption extends HamperTemplate {
+  /** The box's product details, e.g. Dimensions. */
+  info: Array<{ title: string; value: string }>;
+  included: string[];
+  fits_all: boolean;
+  outside: Array<HamperFitLine & { reason: 'no_slot' | 'slot_full' }>;
+  room_left: CartHamperRoom[];
+  is_current: boolean;
+}
+
 export interface HamperPackLine {
   item_id: string;
   /** 0 / omitted = the whole loose line. */
@@ -234,6 +245,35 @@ const cartService = {
     const response = await apiClient.post(
       `/v1/cart/hampers/${hamperId}/box/`,
       { template_id: templateId },
+      { headers: getCartHeaders() }
+    );
+    return response.data;
+  },
+
+  /** Boxes to offer for the whole cart; empty while hampers are switched off. */
+  async listGiftBoxes(hamperId?: string): Promise<GiftBoxOption[]> {
+    const response = await apiClient.get('/v1/cart/hampers/options/', {
+      headers: getCartHeaders(),
+      params: hamperId ? { hamper_id: hamperId } : undefined,
+    });
+    const rows = response.data?.data;
+    return Array.isArray(rows) ? (rows as GiftBoxOption[]) : [];
+  },
+
+  /** Put the whole cart into a box; what does not fit stays outside it. */
+  async giftWrap(templateId: string, hamperId?: string) {
+    const response = await apiClient.post(
+      '/v1/cart/hampers/gift/',
+      { template_id: templateId, hamper_id: hamperId || null },
+      { headers: getCartHeaders() }
+    );
+    return response.data;
+  },
+
+  async updatePackedItem(hamperId: string, itemId: string, quantity: number) {
+    const response = await apiClient.patch(
+      `/v1/cart/hampers/${hamperId}/items/${itemId}/`,
+      { quantity },
       { headers: getCartHeaders() }
     );
     return response.data;

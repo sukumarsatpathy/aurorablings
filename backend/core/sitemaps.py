@@ -77,7 +77,7 @@ class ProductPagesSitemap(FrontendAwareSitemap):
 
     def items(self):
         try:
-            return Product.published.only("slug", "updated_at").exclude(slug="")
+            return Product.storefront.only("slug", "updated_at").exclude(slug="")
         except DatabaseError:
             # Keep sitemap endpoint alive during transient DB issues.
             return Product.objects.none()

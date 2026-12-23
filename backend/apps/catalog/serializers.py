@@ -17,7 +17,19 @@ from .models import (
 #  Category
 # ─────────────────────────────────────────────────────────────
 
+class _DefaultTrueBooleanField(serializers.BooleanField):
+    """
+    Reads as True when a form post leaves it out. DRF treats a missing boolean
+    in multipart data as an unticked checkbox (False), which would silently hide
+    a category saved by an older admin page.
+    """
+    default_empty_html = True
+
+
 class CategorySerializer(serializers.ModelSerializer):
+    show_on_website = _DefaultTrueBooleanField(required=False)
+    # False when this category or any parent is hidden from the website.
+    visible_on_website = serializers.SerializerMethodField()
     parent_name = serializers.SerializerMethodField()
     product_count = serializers.SerializerMethodField()
     is_coming_soon = serializers.SerializerMethodField()
@@ -25,8 +37,16 @@ class CategorySerializer(serializers.ModelSerializer):
 
     class Meta:
         model  = Category
-        fields = ["id", "name", "slug", "parent", "parent_name", "image", "description", "is_active", "sort_order", "label_paper", "product_count", "is_coming_soon"]
+        fields = ["id", "name", "slug", "parent", "parent_name", "image", "description", "is_active", "show_on_website", "visible_on_website", "sort_order", "label_paper", "product_count", "is_coming_soon"]
         read_only_fields = ["id", "slug", "product_count", "is_coming_soon"]
+
+    def get_visible_on_website(self, obj) -> bool:
+        node, depth = obj, 0
+        while node is not None and depth < 3:   # same reach as hidden_from_website()
+            if not node.show_on_website:
+                return False
+            node, depth = node.parent, depth + 1
+        return True
 
     def get_parent_name(self, obj) -> str | None:
         return obj.parent.name if obj.parent else None
@@ -60,7 +80,7 @@ class CategoryTreeSerializer(CategorySerializer):
         fields = CategorySerializer.Meta.fields + ["children"]
 
     def get_children(self, obj):
-        return CategoryTreeSerializer(obj.children.filter(is_active=True), many=True).data
+        return CategoryTreeSerializer(obj.children.filter(is_active=True, show_on_website=True), many=True).data
 
 
 # ─────────────────────────────────────────────────────────────

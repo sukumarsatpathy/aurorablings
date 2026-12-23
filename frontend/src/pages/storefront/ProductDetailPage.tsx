@@ -169,7 +169,9 @@ export const ProductDetailPage: React.FC = () => {
           navigate(`/product/${resolved.slug}${window.location.search}`, { replace: true });
         }
       } catch (err: any) {
-        setError(err?.message || 'Failed to load product.');
+        // An unknown name comes back 404, or 400 when it is also tried as an id.
+        const gone = [400, 404].includes(err?.response?.status);
+        setError(gone ? 'This product is no longer available.' : err?.message || 'Failed to load product.');
       } finally {
         setLoading(false);
       }
@@ -479,7 +481,10 @@ export const ProductDetailPage: React.FC = () => {
       <div className="pt-28 pb-24">
         <div className="container mx-auto px-4">
           <div className="rounded-2xl border border-border bg-white/75 backdrop-blur-sm p-8 text-center text-muted-foreground">
-            {error || 'Product not available.'}
+            <p>{error || 'Product not available.'}</p>
+            <Link to="/products/" className="mt-3 inline-block font-semibold text-primary underline underline-offset-4">
+              See all products
+            </Link>
           </div>
         </div>
       </div>

@@ -412,6 +412,9 @@ class CartCouponListView(APIView):
 #  POST   /cart/hampers/{id}/pack/        → loose items → hamper
 #  POST   /cart/hampers/{id}/unpack/      → hamper items → loose
 #  POST   /cart/hampers/{id}/box/         → change box (upgrade / downgrade)
+#  PATCH  /cart/hampers/{id}/items/{item}/ → quantity of a packed item
+#  GET    /cart/hampers/options/          → boxes to offer for the whole cart
+#  POST   /cart/hampers/gift/             → put the whole cart into a chosen box
 #
 #  Adding, packing and changing boxes need hampers switched on
 #  (AppSetting hampers_enabled). Removing / unpacking always work, so a cart
@@ -581,4 +584,88 @@ class CartHamperBoxView(APIView):
             warehouse_id=s.validated_data.get("warehouse_id"),
         )
         return _cart_response(cart, request, message="Hamper box changed.",
+                              coupon_code=s.validated_data["coupon_code"])
+
+
+def _box_details(template) -> dict:
+    """What the box is and comes with, from its product page."""
+    import html
+    import re
+
+    from django.utils.html import strip_tags
+
+    product = template.box_variant.product
+    text = template.description or product.description or ""
+    text = re.sub(r"(?i)<br\s*/?>|</(p|li|div|h[1-6])>", "\n", text)
+    text = html.unescape(strip_tags(text))
+    included = [line.strip().lstrip("-•* ").strip() for line in text.splitlines()]
+    return {
+        "info": [
+            {"title": row.title, "value": row.value}
+            for row in product.info_items.filter(is_active=True)
+        ],
+        "included": [line for line in included if line],
+    }
+
+
+class CartHamperOptionsView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        from apps.catalog.hamper_serializers import HamperTemplateReadSerializer
+        from apps.catalog.hampers import hampers_enabled
+
+        from . import hampers
+
+        rows = []
+        cart = _resolve_cart(request)
+        if cart and hampers_enabled():
+            for row in hampers.gift_options(cart, hamper_id=request.query_params.get("hamper_id") or None):
+                fit = row["fit"].as_dict()
+                rows.append({
+                    **HamperTemplateReadSerializer(row["template"], context={"request": request}).data,
+                    **_box_details(row["template"]),
+                    "fits_all": fit["fits"],
+                    "outside": fit["overflow"],
+                    "room_left": fit["room_left"],
+                    "is_current": row["is_current"],
+                })
+        return success_response(data=rows, request_id=getattr(request, "request_id", None))
+
+
+class CartHamperGiftWrapView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        from . import hampers
+        from .serializers import HamperGiftWrapSerializer
+
+        _require_hampers_enabled()
+        cart = _require_cart(request)
+        s = HamperGiftWrapSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        data = s.validated_data
+        hampers.gift_wrap(
+            cart=cart, template_id=data["template_id"], hamper_id=data.get("hamper_id"),
+            gift_message=data["gift_message"], warehouse_id=data.get("warehouse_id"),
+        )
+        return _cart_response(cart, request, message="Your items are in the gift box.",
+                              coupon_code=data["coupon_code"])
+
+
+class CartHamperItemView(APIView):
+    permission_classes = [AllowAny]
+
+    def patch(self, request, hamper_id, item_id):
+        from . import hampers
+        from .serializers import HamperItemQuantitySerializer
+
+        cart = _require_cart(request)
+        s = HamperItemQuantitySerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        hampers.set_packed_quantity(
+            cart=cart, hamper_id=hamper_id, item_id=item_id,
+            quantity=s.validated_data["quantity"], warehouse_id=s.validated_data.get("warehouse_id"),
+        )
+        return _cart_response(cart, request, message="Quantity updated.",
                               coupon_code=s.validated_data["coupon_code"])

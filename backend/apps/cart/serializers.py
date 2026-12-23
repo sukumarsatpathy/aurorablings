@@ -120,3 +120,18 @@ class HamperSwapSerializer(serializers.Serializer):
 class HamperUpdateSerializer(serializers.Serializer):
     gift_message = serializers.CharField(max_length=300, allow_blank=True)
     coupon_code  = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class HamperGiftWrapSerializer(serializers.Serializer):
+    template_id  = serializers.UUIDField()
+    # The hamper to re-pack. Omitted = start a new one.
+    hamper_id    = serializers.UUIDField(required=False, allow_null=True)
+    gift_message = serializers.CharField(max_length=300, required=False, allow_blank=True, default="")
+    warehouse_id = serializers.UUIDField(required=False, allow_null=True)
+    coupon_code  = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class HamperItemQuantitySerializer(serializers.Serializer):
+    quantity     = serializers.IntegerField(min_value=1, max_value=100)
+    warehouse_id = serializers.UUIDField(required=False, allow_null=True)
+    coupon_code  = serializers.CharField(required=False, allow_blank=True, default="")
