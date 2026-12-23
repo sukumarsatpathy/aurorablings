@@ -61,15 +61,15 @@ class DeletedProductNotSellableTests(TestCase):
         self.assertEqual(response.data, [])
 
     def test_a_deleted_product_cannot_be_rung_up(self):
-        from django.core.exceptions import ValidationError as DjangoValidationError
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
+        from apps.orders.models import Order
         from apps.orders.services import create_admin_order_from_items
+        from core.exceptions import ValidationError
 
         self.product.delete()
 
-        with self.assertRaises((DjangoValidationError, DRFValidationError)):
+        with self.assertRaisesRegex(ValidationError, "invalid or inactive"):
             create_admin_order_from_items(
                 items=[{"variant_id": str(self.variant.id), "quantity": 1}],
-                contact={"name": "Walk-in", "phone": "9999999999"},
+                shipping_address={"full_name": "Walk-in", "phone": "9999999999"},
             )
+        self.assertFalse(Order.objects.exists())

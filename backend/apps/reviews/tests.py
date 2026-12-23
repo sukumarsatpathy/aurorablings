@@ -81,7 +81,38 @@ class ReviewApiTests(APITestCase):
         self.assertEqual(len(response.data["data"]), 1)
         self.assertEqual(response.data["data"][0]["comment"], "Loved it")
 
-    def test_logged_in_user_can_create_review(self):
+    def _buy(self, user):
+        order = Order.objects.create(
+            user=user,
+            status=OrderStatus.DELIVERED,
+            shipping_address={},
+            billing_address={},
+            subtotal=Decimal("100.00"),
+            grand_total=Decimal("100.00"),
+        )
+        OrderItem.objects.create(
+            order=order,
+            variant=self.variant,
+            sku=self.variant.sku,
+            product_name=self.product.name,
+            variant_name=self.variant.name,
+            product_snapshot={},
+            quantity=1,
+            unit_price=Decimal("100.00"),
+            line_total=Decimal("100.00"),
+        )
+
+    def test_customer_who_has_not_bought_it_cannot_review(self):
+        self.client.force_authenticate(user=self.customer)
+
+        payload = {"rating": 5, "title": "Excellent", "comment": "Very good quality"}
+        response = self.client.post(self.product_reviews_url, payload, format="multipart")
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertFalse(ProductReview.objects.exists())
+
+    def test_customer_who_bought_it_can_create_review(self):
+        self._buy(self.customer)
         self.client.force_authenticate(user=self.customer)
 
         payload = {"rating": 5, "title": "Excellent", "comment": "Very good quality"}
@@ -185,25 +216,7 @@ class ReviewApiTests(APITestCase):
         self.assertEqual(self.product.review_count, 1)
 
     def test_verified_purchase_flag_works(self):
-        order = Order.objects.create(
-            user=self.customer,
-            status=OrderStatus.DELIVERED,
-            shipping_address={},
-            billing_address={},
-            subtotal=Decimal("100.00"),
-            grand_total=Decimal("100.00"),
-        )
-        OrderItem.objects.create(
-            order=order,
-            variant=self.variant,
-            sku=self.variant.sku,
-            product_name=self.product.name,
-            variant_name=self.variant.name,
-            product_snapshot={},
-            quantity=1,
-            unit_price=Decimal("100.00"),
-            line_total=Decimal("100.00"),
-        )
+        self._buy(self.customer)
 
         self.client.force_authenticate(user=self.customer)
         response = self.client.post(

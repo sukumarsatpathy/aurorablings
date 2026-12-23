@@ -134,13 +134,13 @@ class ShippingIntegrationTests(TestCase):
             grand_total="1050",
         )
 
-    @mock.patch("apps.shipping.services.resolve_provider", return_value=_FakeProvider())
+    @mock.patch("apps.shipping.services.registry.get", return_value=_FakeProvider())
     def test_provider_resolution_from_settings(self, _resolve):
         self.assertEqual(services.get_active_provider_name(), "shiprocket")
         shipment = services.create_or_update_shipment_for_order(order_id=str(self._build_paid_order().id))
         self.assertEqual(shipment.provider, "shiprocket")
 
-    @mock.patch("apps.shipping.services.resolve_provider", return_value=_FakeProvider())
+    @mock.patch("apps.shipping.services.registry.get", return_value=_FakeProvider())
     def test_shipment_creation_only_for_eligible_orders(self, _resolve):
         order = self._build_paid_order()
         order.shipping_approval_status = ShippingApprovalStatus.PENDING_SHIPPING_APPROVAL
@@ -148,7 +148,7 @@ class ShippingIntegrationTests(TestCase):
         with self.assertRaises(Exception):
             services.create_or_update_shipment_for_order(order_id=str(order.id))
 
-    @mock.patch("apps.shipping.services.resolve_provider", return_value=_FakeProvider())
+    @mock.patch("apps.shipping.services.registry.get", return_value=_FakeProvider())
     def test_duplicate_prevention_idempotency(self, _resolve):
         order = self._build_paid_order()
         first = services.create_or_update_shipment_for_order(order_id=str(order.id))
@@ -172,7 +172,7 @@ class ShippingIntegrationTests(TestCase):
         provider.refresh_token()
         self.assertEqual(mock_post.call_count, 2)
 
-    @mock.patch("apps.shipping.services.resolve_provider", return_value=_FakeProvider())
+    @mock.patch("apps.shipping.services.registry.get", return_value=_FakeProvider())
     def test_shiprocket_success_path_persists_fields(self, _resolve):
         order = self._build_paid_order()
         shipment = services.create_or_update_shipment_for_order(order_id=str(order.id))
@@ -181,7 +181,7 @@ class ShippingIntegrationTests(TestCase):
         self.assertTrue(shipment.label_url)
         self.assertTrue(shipment.manifest_url)
 
-    @mock.patch("apps.shipping.services.resolve_provider", return_value=_FakeProvider())
+    @mock.patch("apps.shipping.services.registry.get", return_value=_FakeProvider())
     def test_webhook_auth_validation(self, _resolve):
         response = self.client.post(
             "/api/v1/logistics/tracking-update/",
@@ -191,7 +191,7 @@ class ShippingIntegrationTests(TestCase):
         )
         self.assertEqual(response.status_code, 403)
 
-    @mock.patch("apps.shipping.services.resolve_provider", return_value=_FakeProvider())
+    @mock.patch("apps.shipping.services.registry.get", return_value=_FakeProvider())
     def test_webhook_status_mapping_and_order_status_update(self, _resolve):
         order = self._build_paid_order()
         shipment = services.create_or_update_shipment_for_order(order_id=str(order.id))
@@ -218,7 +218,7 @@ class ShippingIntegrationTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.data["data"]["ok"])
 
-    @mock.patch("apps.shipping.services.resolve_provider", return_value=_FakeProvider())
+    @mock.patch("apps.shipping.services.registry.get", return_value=_FakeProvider())
     def test_cancel_shipment_flow(self, _resolve):
         order = self._build_paid_order()
         shipment = services.create_or_update_shipment_for_order(order_id=str(order.id))

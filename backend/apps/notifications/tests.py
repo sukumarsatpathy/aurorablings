@@ -1,5 +1,6 @@
 from unittest import mock
 
+from django.template.loader import render_to_string
 from django.test import TestCase
 
 from apps.accounts.models import User
@@ -8,6 +9,7 @@ from apps.notifications.events import NotificationEvent
 from apps.notifications.models import Notification, NotificationStatus
 from apps.notifications.services.email_service import EmailService
 from apps.notifications.services.notification_service import NotificationService
+from apps.notifications.services.senders.base import SendResult
 from apps.notifications.services.template_service import TemplateService
 
 
@@ -80,9 +82,9 @@ class NotificationSystemTests(TestCase):
         self.assertTrue(Notification.objects.filter(id=notification.id).exists())
         self.assertEqual(notification.event_type, NotificationEvent.ORDER_CREATED)
 
-    @mock.patch("apps.notifications.services.email_service.EmailService.send_html_email")
+    @mock.patch("apps.notifications.services.senders.smtp_sender.SMTPSender.send")
     def test_async_send_success_path(self, mock_send):
-        mock_send.return_value = {"provider": "smtp", "status": "sent"}
+        mock_send.return_value = SendResult(provider="smtp", status="sent")
         notification = NotificationService.create_notification(
             event_type=NotificationEvent.ORDER_CREATED,
             payload={"order_number": "AB-2026-00002", "currency": "INR", "grand_total": "999.00"},
@@ -93,8 +95,10 @@ class NotificationSystemTests(TestCase):
         notification.refresh_from_db()
         self.assertEqual(notification.status, NotificationStatus.SENT)
         self.assertEqual(notification.retry_count, 0)
+        mock_send.assert_called_once()
+        self.assertEqual(mock_send.call_args.kwargs["recipient"], self.user.email)
 
-    @mock.patch("apps.notifications.services.email_service.EmailService.send_html_email")
+    @mock.patch("apps.notifications.services.senders.smtp_sender.SMTPSender.send")
     def test_async_send_failure_path(self, mock_send):
         mock_send.side_effect = Exception("SMTP down")
         notification = NotificationService.create_notification(
@@ -107,6 +111,7 @@ class NotificationSystemTests(TestCase):
         notification.refresh_from_db()
         self.assertEqual(notification.status, NotificationStatus.FAILED)
         self.assertGreaterEqual(notification.retry_count, 1)
+        mock_send.assert_called_once()
 
     @mock.patch("apps.notifications.tasks.send_notification_task.delay")
     def test_retry_action(self, mock_delay):
@@ -149,11 +154,17 @@ class NotificationSystemTests(TestCase):
         self.assertIn("AWB123", html)
         self.assertIn("/api/v1/orders/1/invoice/", html)
 
-    def test_blocked_email_includes_duration(self):
+    def test_blocked_email_says_when_access_returns(self):
         resolved = TemplateService.resolve_template(NotificationEvent.USER_BLOCKED)
         html = TemplateService.render_html(
             template_file=resolved.template_file,
-            context={"blocked_hours": 0.5, "reason": "Too many attempts"},
+            context={"blocked_until": "2026-12-23 18:30:00 UTC", "reason": "Too many attempts"},
         )
-        self.assertIn("0.5", html)
+        self.assertIn("2026-12-23 18:30:00 UTC", html)
         self.assertIn("Too many attempts", html)
+
+    def test_email_logo_with_and_without_an_address(self):
+        """An email that forgets the logo address shows the name; it must not fail to send."""
+        self.assertIn("Aurora Blings</span>", render_to_string("emails/includes/logo.html", {}))
+        html = render_to_string("emails/includes/logo.html", {"logo_url": "https://x.test/a.png?v=1&w=2"})
+        self.assertIn('src="https://x.test/a.png?v=1&amp;w=2"', html)

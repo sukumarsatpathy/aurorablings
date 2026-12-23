@@ -41,6 +41,8 @@ jobs:
           pip install -r backend/requirements.txt
           cd frontend && npm ci
 
+      # A failing test stops the release here: nothing is built or deployed and
+      # the live site keeps running the previous version.
       - name: Run backend tests
         working-directory: backend
         env:
@@ -49,7 +51,7 @@ jobs:
           REDIS_URL: redis://localhost:6379/0
           SECRET_KEY: temporary-ci-key
           PYTHONPATH: .
-        run: python manage.py test --noinput --verbosity=2 || true
+        run: python manage.py test --noinput --verbosity=2
 
       - name: Build frontend static files
         run: cd frontend && npm run build
