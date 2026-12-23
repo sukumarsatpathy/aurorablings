@@ -373,7 +373,9 @@ def pack_items(*, cart: Cart, hamper_id, lines: list[dict]) -> CartHamper:
     loose_lines = {
         str(l.id): l
         for l in CartItem.objects
-        .select_for_update()
+        # Lock the cart lines only: category.parent is nullable, and Postgres
+        # refuses FOR UPDATE on the outer-joined side.
+        .select_for_update(of=("self",))
         .select_related("variant__product__category__parent")
         .filter(cart=cart, hamper__isnull=True, id__in=list(wanted))
     }
