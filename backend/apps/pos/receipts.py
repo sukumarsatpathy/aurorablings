@@ -22,6 +22,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.orders.models import FulfilmentType, Order, OrderStatus, PaymentStatus, SalesChannel
+from apps.pos.order_service import item_savings, price_cut
 
 ZERO = Decimal("0.00")
 
@@ -112,12 +113,16 @@ def _line(item, *, name_prefix: str = "") -> dict:
     variant = (item.variant_name or "").strip()
     if variant and variant.lower() not in (name.lower(), (item.sku or "").lower()):
         name = f"{name} - {variant}"
-    return {
+    row = {
         "name": f"{name_prefix}{name}",
         "quantity": item.quantity,
         "rate": _money(item.unit_price),
         "amount": _money(item.line_total),
     }
+    override = (item.product_snapshot or {}).get("price_override") or {}
+    if price_cut(item) > ZERO and override.get("reason") != "price_correction":
+        row["list_rate"] = _money(override["list_price"])
+    return row
 
 
 def _lines(order: Order) -> list[dict]:
@@ -333,6 +338,7 @@ def build_receipt(order: Order, *, copy_number: int | None = None) -> dict:
         balance = ZERO if order.payment_status == PaymentStatus.PAID else total
 
     lines = _lines(order)
+    savings = item_savings(order)
     staff = order.created_by_staff if order.created_by_staff_id else None
 
     return {
@@ -353,6 +359,8 @@ def build_receipt(order: Order, *, copy_number: int | None = None) -> dict:
         "subtotal": _money(subtotal),
         "adjustments": adjustments,
         "total": _money(total),
+        # Only on a bill with item discounts; then it covers every discount on it.
+        "savings": _money(savings + coupon + manual) if savings > ZERO else "",
         "payments": _payments(order),
         "balance_due": _money(balance) if balance > ZERO else "",
         "fulfilment": _fulfilment(order),

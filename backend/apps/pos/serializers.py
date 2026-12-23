@@ -170,7 +170,7 @@ class POSLineItemSerializer(serializers.Serializer):
     # two ids is given per line; the price comes from the server either way.
     quick_item_id = serializers.UUIDField(required=False)
     quantity = serializers.IntegerField(min_value=1, max_value=999)
-    # Optional price for THIS sale only (catalogue lines). The server checks it
+    # Optional price for THIS sale only. The server checks it
     # against the staff discount ceiling; a reason is required.
     price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"),
                                      required=False, allow_null=True)
@@ -179,8 +179,6 @@ class POSLineItemSerializer(serializers.Serializer):
     def validate(self, attrs):
         if bool(attrs.get("variant_id")) == bool(attrs.get("quick_item_id")):
             raise serializers.ValidationError("Each line needs either variant_id or quick_item_id.")
-        if attrs.get("price") is not None and attrs.get("quick_item_id"):
-            raise serializers.ValidationError("Change a quick item's price by editing the quick item.")
         return attrs
 
 

@@ -13,6 +13,7 @@ import { PaymentStage } from '@/components/pos/PaymentStage';
 import { CatalogueGrid } from '@/components/pos/CatalogueGrid';
 import { CameraScanner } from '@/components/pos/CameraScanner';
 import { CloseShiftDialog } from '@/components/pos/CloseShiftDialog';
+import { DiscountItemsDialog } from '@/components/pos/DiscountItemsDialog';
 import { ExpenseDialog } from '@/components/pos/ExpenseDialog';
 import { PosOrdersDialog } from '@/components/pos/PosOrdersDialog';
 import { QuickAddDialog } from '@/components/pos/QuickAddDialog';
@@ -95,6 +96,7 @@ export function PosPage() {
   // Bills put aside while another customer is served; shared by every till.
   const [heldOpen, setHeldOpen] = useState(false);
   const [holding, setHolding] = useState(false);
+  const [discounting, setDiscounting] = useState(false);
   const [heldCount, setHeldCount] = useState(0);
   // Android app: this phone's receipt printer (Bluetooth / Wi-Fi). Opened from
   // the header, or by a print that has no printer chosen yet.
@@ -429,6 +431,7 @@ export function PosPage() {
     resetDelivery();
     cart.clear();
     setActiveHamperKey(null);
+    setDiscounting(false);
     setEditingVariantId(null);
     setOrderError('');
     setMobileView('products');
@@ -634,6 +637,18 @@ export function PosPage() {
           onChanged={() => {
             void refreshHeld();
             void refresh();
+          }}
+        />
+      )}
+
+      {discounting && !order && cart.entries.length > 0 && (
+        <DiscountItemsDialog
+          entries={cart.entries}
+          isAdmin={isAdmin}
+          onClose={() => setDiscounting(false)}
+          onApply={(overrides) => {
+            cart.setLinePrices(overrides);
+            setOrderError('');
           }}
         />
       )}
@@ -890,6 +905,7 @@ export function PosPage() {
           onEdit={setEditingVariantId}
           onCreateOrder={() => void createSale()}
           onHold={() => setHolding(true)}
+          onDiscount={() => setDiscounting(true)}
           error={orderError}
           hasHampers={cart.hampers.length > 0}
           blockReason={

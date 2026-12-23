@@ -16,7 +16,12 @@ const CEILING_PCT = 10;
 
 interface Props {
   orderId: string;
-  orderTotal: string;
+  /** What the discount may be taken from: the bill, less items it skips. */
+  base: number;
+  /** The total before this discount. */
+  totalBefore: number;
+  /** Items left out: already discounted, or marked No discount. */
+  excluded: Array<{ name: string; why: 'already_discounted' | 'no_discount' }>;
   onClose: () => void;
   onApplied: (grandTotal: string) => void;
 }
@@ -32,7 +37,7 @@ interface Props {
  * A manager types their own credentials rather than a PIN. A PIN would be one
  * more secret to leak, and every manager already has an account.
  */
-export function DiscountDialog({ orderId, orderTotal, onClose, onApplied }: Props) {
+export function DiscountDialog({ orderId, base, totalBefore, excluded, onClose, onApplied }: Props) {
   const [mode, setMode] = useState<'percent' | 'amount'>('percent');
   const [value, setValue] = useState('10');
   const [reason, setReason] = useState(REASONS[0].value);
@@ -41,15 +46,14 @@ export function DiscountDialog({ orderId, orderTotal, onClose, onApplied }: Prop
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const total = Number(orderTotal || 0);
   const numeric = Number(value || 0);
 
   const effectivePct = useMemo(() => {
     if (mode === 'percent') return numeric;
-    return total > 0 ? (numeric / total) * 100 : 0;
-  }, [mode, numeric, total]);
+    return base > 0 ? (numeric / base) * 100 : 0;
+  }, [mode, numeric, base]);
 
-  const off = mode === 'percent' ? (total * numeric) / 100 : numeric;
+  const off = mode === 'percent' ? (base * numeric) / 100 : numeric;
   const overCeiling = effectivePct > CEILING_PCT;
 
   const apply = async () => {
@@ -75,6 +79,21 @@ export function DiscountDialog({ orderId, orderTotal, onClose, onApplied }: Prop
     <div className="fixed inset-0 z-40 grid place-items-center bg-black/50 p-5">
       <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-xl">
         <h3 className="text-base font-semibold">Manual discount</h3>
+
+        {excluded.length > 0 && (
+          <div className="mt-3 rounded-lg bg-sky-500/10 px-3 py-2 text-xs text-sky-900">
+            <p className="font-semibold">
+              {base > 0 ? `Taken from ${money(base)} only. Not included:` : 'Nothing on this bill can be discounted:'}
+            </p>
+            <ul className="mt-1 max-h-24 list-disc overflow-y-auto pl-4">
+              {excluded.map((item, i) => (
+                <li key={i}>
+                  {item.name} ({item.why === 'no_discount' ? 'No discount' : 'already discounted'})
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         <div className="mt-4 flex gap-2">
           {(['percent', 'amount'] as const).map((m) => (
@@ -119,7 +138,7 @@ export function DiscountDialog({ orderId, orderTotal, onClose, onApplied }: Prop
         </select>
 
         <p className="mt-4 rounded-lg bg-muted px-3 py-2 text-sm tabular-nums">
-          {money(off)} off · new total {money(Math.max(total - off, 0))}
+          {money(off)} off · new total {money(Math.max(totalBefore - off, 0))}
         </p>
 
         {overCeiling ? (
@@ -166,7 +185,7 @@ export function DiscountDialog({ orderId, orderTotal, onClose, onApplied }: Prop
           </button>
           <button
             type="button"
-            disabled={busy || numeric <= 0}
+            disabled={busy || numeric <= 0 || base <= 0}
             className="flex-1 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground disabled:opacity-50"
             onClick={() => void apply()}
           >

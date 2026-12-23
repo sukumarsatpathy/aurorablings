@@ -95,6 +95,8 @@ export interface CatalogProductDetail {
   slug: string;
   /** Counter stock reference. Null until someone assigns one. */
   stock_id?: number | null;
+  /** Never discounted at the counter (POS); an admin can still change its price on a bill. */
+  no_counter_discount?: boolean;
   description: string;
   short_description: string;
   /** Absolute URL of the product's video clip, if one was uploaded. */
@@ -294,6 +296,7 @@ const catalogService = {
     description?: string;
     short_description?: string;
     stock_id?: number | null;
+    no_counter_discount?: boolean;
     is_active?: boolean;
   }) => {
     const response = await apiClient.post('/v1/catalog/products/', payload);
@@ -306,6 +309,7 @@ const catalogService = {
     description: string;
     short_description: string;
     stock_id: number | null;
+    no_counter_discount: boolean;
     is_active: boolean;
   }>) => {
     const response = await apiClient.patch(`/v1/catalog/products/${id}/`, payload);

@@ -376,6 +376,14 @@ def _booking(order: Order) -> dict | None:
     return serialise(booking)
 
 
+def _price_override(item) -> dict:
+    """A line's price for this sale, as the till sends it; empty when it has none."""
+    override = (getattr(item, "product_snapshot", None) or {}).get("price_override")
+    if not override:
+        return {}
+    return {"price": override["price"], "price_reason": override.get("reason", "")}
+
+
 def payment_state(*, order: Order) -> dict:
     """
     What the counter polls.
@@ -384,7 +392,10 @@ def payment_state(*, order: Order) -> dict:
     lying response becomes a "PAID" on the till, which is exactly the failure the
     webhook-is-authoritative rule exists to prevent.
     """
+    from apps.pos import order_service
+
     order.refresh_from_db()
+    discount_base, discount_excluded = order_service.manual_discount_scope(order)
     return {
         "order_number": order.order_number,
         "payment_status": order.payment_status,
@@ -397,6 +408,11 @@ def payment_state(*, order: Order) -> dict:
         "discount_amount": str(order.discount_amount),
         "manual_discount_amount": str(order.manual_discount_amount),
         "manual_discount_reason": order.manual_discount_reason or "",
+        # What a whole-bill discount may be taken from, and the items it skips.
+        "manual_discount_base": str(discount_base),
+        "manual_discount_excluded": discount_excluded,
+        # Already inside the subtotal: what the item discounts took off.
+        "item_savings": str(order_service.item_savings(order)),
         # Named, not lumped into a mystery "other charges" line. A staff member
         # asked what a charge was and could not answer the customer; that is the
         # bug, and an itemised name is the fix.
@@ -419,11 +435,7 @@ def payment_state(*, order: Order) -> dict:
             {
                 "variant_id": str(i.variant_id), "quantity": i.quantity,
                 # A price set for this sale comes back with the line on "back to cart".
-                **(
-                    {"price": (i.product_snapshot or {})["price_override"]["price"],
-                     "price_reason": (i.product_snapshot or {})["price_override"].get("reason", "")}
-                    if (i.product_snapshot or {}).get("price_override") else {}
-                ),
+                **_price_override(i),
             }
             for i in order.items.all()
             if i.variant_id and not i.hamper_id
@@ -447,8 +459,11 @@ def payment_state(*, order: Order) -> dict:
         # cart" can put them back too. A separate key: older tills read
         # ``items`` as variant lines only.
         "quick_items": [
-            {"quick_item_id": str(line.quick_item_id), "quantity": line.quantity}
-            for line in order.pos_quick_lines.all()
+            {
+                "quick_item_id": str(line.quick_item_id), "quantity": line.quantity,
+                **_price_override(line.order_item),
+            }
+            for line in order.pos_quick_lines.select_related("order_item")
         ],
         # Signed link to the A4 invoice PDF. The public invoice endpoint refuses
         # an unsigned URL, which is what the till used to build for itself.

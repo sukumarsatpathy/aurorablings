@@ -105,7 +105,7 @@ function receiptBody(r: ReceiptData): string {
     .map(
       (l, i) => `<tr>
         <td class="sl">${i + 1}</td>
-        <td class="item">${esc(l.name)}</td>
+        <td class="item">${esc(l.name)}${l.list_rate ? `<div class="small">Was ${esc(l.list_rate)}, now ${esc(l.rate)}</div>` : ''}</td>
         <td class="num">${l.quantity}</td>
         <td class="num">${esc(l.rate)}</td>
         <td class="num">${esc(l.amount)}</td>
@@ -152,6 +152,7 @@ function receiptBody(r: ReceiptData): string {
     <div class="rule2"></div>
     ${row('TOTAL', `Rs ${r.total}`, 'total')}
     <div class="rule2"></div>
+    ${r.savings ? `<div class="center b">You saved Rs ${esc(r.savings)}</div>` : ''}
     ${payments}
     ${r.balance_due ? row('Balance due', r.balance_due, 'b') : ''}
     ${bookingHtml(r)}

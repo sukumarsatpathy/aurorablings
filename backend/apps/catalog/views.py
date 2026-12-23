@@ -15,7 +15,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from apps.accounts.permissions import IsStaffOrAdmin
 from core.response import success_response, error_response
 from core.viewsets import BaseViewSet, ReadOnlyViewSet, FullCRUDViewSet
-from core.exceptions import NotFoundError
+from core.exceptions import NotFoundError, PermissionDeniedError
 from core.media import build_media_url
 from core.logging import get_logger
 from audit.models import ActorType, AuditAction
@@ -284,6 +284,7 @@ class ProductViewSet(BaseViewSet):
             "stock_id": product.stock_id,
             "is_active": product.is_active,
             "is_featured": product.is_featured,
+            "no_counter_discount": product.no_counter_discount,
             "meta_title": product.meta_title,
             "meta_description": product.meta_description,
         }
@@ -294,6 +295,9 @@ class ProductViewSet(BaseViewSet):
             data=request.data, partial=True, context={"product": product},
         )
         s.is_valid(raise_exception=True)
+        blocked = s.validated_data.get("no_counter_discount", product.no_counter_discount)
+        if blocked != product.no_counter_discount and request.user.role != "admin":
+            raise PermissionDeniedError("Only an admin can change the counter discount setting.")
         product = services.update_product(product=product, **s.validated_data)
         new_values = {
             "name": product.name,
@@ -302,6 +306,7 @@ class ProductViewSet(BaseViewSet):
             "stock_id": product.stock_id,
             "is_active": product.is_active,
             "is_featured": product.is_featured,
+            "no_counter_discount": product.no_counter_discount,
             "meta_title": product.meta_title,
             "meta_description": product.meta_description,
         }

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import { entryPrice, type CartEntry } from '@/hooks/usePosCart';
+import { entryPrice, entrySaving, type CartEntry } from '@/hooks/usePosCart';
 
 interface Props {
   entries: CartEntry[];
@@ -14,6 +14,8 @@ interface Props {
   onCreateOrder: () => void;
   /** Put this bill aside and serve someone else. */
   onHold?: () => void;
+  /** Pick which items get a discount. */
+  onDiscount?: () => void;
   error?: string;
   /** Shown between the lines and the totals — the delivery choice lives here. */
   beforeTotals?: ReactNode;
@@ -48,6 +50,7 @@ export function CartPanel({
   onEdit,
   onCreateOrder,
   onHold,
+  onDiscount,
   error,
   beforeTotals,
   createLabel,
@@ -56,6 +59,7 @@ export function CartPanel({
   blockReason = '',
 }: Props) {
   const isEmpty = entries.length === 0 && !hasHampers;
+  const saved = entries.reduce((total, e) => total + entrySaving(e), 0);
   return (
     <div className="flex h-full flex-col bg-muted/30">
       <div className="flex items-center justify-between border-b border-border p-4">
@@ -109,6 +113,11 @@ export function CartPanel({
                     </>
                   ) : (
                     money(row.price)
+                  )}
+                  {row.no_discount && (
+                    <span className="ml-1.5 whitespace-nowrap rounded bg-muted px-1.5 py-0.5 font-sans text-[10px] font-semibold">
+                      No discount
+                    </span>
                   )}
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-1">
@@ -170,6 +179,11 @@ export function CartPanel({
           </span>
           <span className="text-2xl font-semibold tabular-nums">{money(indicativeSubtotal)}</span>
         </div>
+        {saved > 0 && (
+          <p className="mt-1 text-xs font-semibold text-emerald-700">
+            Item discounts: {money(saved)} off, already taken from the subtotal
+          </p>
+        )}
         <p className="mt-1 text-[11px] text-muted-foreground">
           Indicative. Coupons and final pricing are applied when the sale is created.
         </p>
@@ -192,16 +206,28 @@ export function CartPanel({
         >
           {busy ? 'Creating sale…' : createLabel || 'Create sale'}
         </button>
-        {onHold && (
-          <button
-            type="button"
-            disabled={isEmpty || busy}
-            onClick={onHold}
-            className="mt-2 w-full rounded-lg border border-border px-4 py-2 text-sm font-semibold disabled:opacity-50"
-          >
-            Hold bill
-          </button>
-        )}
+        <div className="mt-2 flex gap-2">
+          {onDiscount && (
+            <button
+              type="button"
+              disabled={entries.length === 0 || busy}
+              onClick={onDiscount}
+              className="flex-1 rounded-lg border border-border px-3 py-2 text-sm font-semibold disabled:opacity-50"
+            >
+              Discount items
+            </button>
+          )}
+          {onHold && (
+            <button
+              type="button"
+              disabled={isEmpty || busy}
+              onClick={onHold}
+              className="flex-1 rounded-lg border border-border px-3 py-2 text-sm font-semibold disabled:opacity-50"
+            >
+              Hold bill
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

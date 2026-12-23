@@ -190,6 +190,8 @@ export interface CatalogueRow {
   quick_item_id?: string;
   /** A personalised photo piece: printed after the sale, so it can't be handed over. */
   needs_photos?: boolean;
+  /** Marked "No discount at the counter": only an admin can lower its price. */
+  no_discount?: boolean;
   /** The product's category and its parents, nearest first — for hamper slots. */
   category_ids?: string[];
   /** For "switch variant" on the cart. Absent on quick items. */
@@ -210,7 +212,7 @@ export interface CartLine {
   variant_id?: string;
   quick_item_id?: string;
   quantity: number;
-  /** A price for this sale only (catalogue lines). The server checks it. */
+  /** A price for this sale only. The server checks it. */
   price?: string;
   price_reason?: string;
 }
@@ -299,6 +301,12 @@ export interface PaymentState {
   discount_amount: string;
   manual_discount_amount: string;
   manual_discount_reason: string;
+  /** What a whole-bill discount may be taken from (absent from older servers). */
+  manual_discount_base?: string;
+  /** Items a whole-bill discount skips, and why. */
+  manual_discount_excluded?: Array<{ name: string; why: 'already_discounted' | 'no_discount' }>;
+  /** Taken off by item discounts. Already inside the subtotal. */
+  item_savings?: string;
   tax_amount: string;
   shipping_cost: string;
   grand_total: string;
@@ -308,7 +316,7 @@ export interface PaymentState {
   /** The order's own lines — what "back to cart" refills from. */
   items: Array<{ variant_id: string; quantity: number; price?: string; price_reason?: string }>;
   /** Quick-item lines on the order (absent from older servers). */
-  quick_items?: Array<{ quick_item_id: string; quantity: number }>;
+  quick_items?: Array<{ quick_item_id: string; quantity: number; price?: string; price_reason?: string }>;
   /** Hampers on the order, contents only (the template names the box). */
   hampers?: Array<{
     template_id: string | null;
@@ -772,6 +780,8 @@ export interface ReceiptLine {
   quantity: number;
   rate: string;
   amount: string;
+  /** The usual price, when this piece was discounted on the bill. */
+  list_rate?: string;
 }
 
 export interface ReceiptPayment {
@@ -820,6 +830,8 @@ export interface ReceiptData {
   subtotal: string;
   adjustments: Array<{ label: string; amount: string }>;
   total: string;
+  /** "You saved" figure; empty unless the bill has item discounts. */
+  savings?: string;
   payments: ReceiptPayment[];
   balance_due: string;
   /** Advance booking block, printed under the payments. */

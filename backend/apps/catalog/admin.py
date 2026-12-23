@@ -120,7 +120,7 @@ class ProductAdmin(admin.ModelAdmin):
             "fields": ("notify_waiting_count",),
         }),
         ("Status", {
-            "fields": ("is_active", "is_featured", "is_digital"),
+            "fields": ("is_active", "is_featured", "is_digital", "no_counter_discount"),
         }),
         ("SEO", {
             "fields": ("meta_title", "meta_description"),

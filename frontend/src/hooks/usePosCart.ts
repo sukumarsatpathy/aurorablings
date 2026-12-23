@@ -20,6 +20,10 @@ export interface CartEntry {
 /** What a loose line costs on this bill (override if set, else the row's price). */
 export const entryPrice = (e: CartEntry) => Number(e.priceOverride?.price ?? e.row.price);
 
+/** What this line's changed price takes off the bill; zero when it isn't lower. */
+export const entrySaving = (e: CartEntry) =>
+  Math.max(0, Number(e.row.price) - entryPrice(e)) * e.quantity;
+
 /** A hamper being rung up: a box design and the pieces packed into it. */
 export interface PosHamper {
   key: string;
@@ -414,6 +418,18 @@ export function usePosCart() {
     );
   }, []);
 
+  /** The same for several lines at once (item discounts). */
+  const setLinePrices = useCallback(
+    (overrides: Record<string, { price: string; reason: string } | null>) => {
+      setEntries((current) =>
+        current.map((e) =>
+          e.row.variant_id in overrides ? { ...e, priceOverride: overrides[e.row.variant_id] } : e,
+        ),
+      );
+    },
+    [],
+  );
+
   /**
    * Swap a loose line to another variant of the same product (gold → silver).
    * The quantity carries over, capped to the new variant's stock; a changed
@@ -577,18 +593,14 @@ export function usePosCart() {
   /** A hamper with nothing in it can't be sold — the server refuses it too. */
   const emptyHamper = hampers.find((h) => h.entries.length === 0) || null;
 
-  /** What is sent to the server: ids and quantities, never a price. */
+  /** What is sent to the server: ids, quantities and any price set for this sale. */
   const lines = useMemo<CartLine[]>(
     () =>
-      entries.map((e) =>
-        e.row.quick_item_id
-          ? { quick_item_id: e.row.quick_item_id, quantity: e.quantity }
-          : {
-              variant_id: e.row.variant_id,
-              quantity: e.quantity,
-              ...(e.priceOverride ? { price: e.priceOverride.price, price_reason: e.priceOverride.reason } : {}),
-            },
-      ),
+      entries.map((e) => ({
+        ...(e.row.quick_item_id ? { quick_item_id: e.row.quick_item_id } : { variant_id: e.row.variant_id }),
+        quantity: e.quantity,
+        ...(e.priceOverride ? { price: e.priceOverride.price, price_reason: e.priceOverride.reason } : {}),
+      })),
     [entries],
   );
 
@@ -596,6 +608,7 @@ export function usePosCart() {
     entries,
     lines,
     setLinePrice,
+    setLinePrices,
     switchVariant,
     refreshRow,
     hampers,

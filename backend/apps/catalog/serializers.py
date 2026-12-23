@@ -649,7 +649,7 @@ class ProductDetailSerializer(serializers.ModelSerializer):
         model  = Product
         fields = [
             "id", "name", "slug", "description", "short_description", "stock_id",
-            "category", "brand", "is_active", "is_featured", "is_digital", "rating", "avg_rating", "review_count",
+            "category", "brand", "is_active", "is_featured", "is_digital", "no_counter_discount", "rating", "avg_rating", "review_count",
             "media", "video", "variants", "attributes", "info_items", "price_range",
             "meta_title", "meta_description", "created_at", "updated_at",
         ]
@@ -708,6 +708,7 @@ class ProductWriteSerializer(serializers.Serializer):
     is_active         = serializers.BooleanField(default=True)
     is_featured       = serializers.BooleanField(default=False)
     is_digital        = serializers.BooleanField(default=False)
+    no_counter_discount = serializers.BooleanField(default=False)
     rating            = serializers.DecimalField(max_digits=3, decimal_places=2, required=False, default=0.0)
     meta_title        = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
     meta_description  = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")

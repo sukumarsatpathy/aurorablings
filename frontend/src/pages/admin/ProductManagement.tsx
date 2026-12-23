@@ -110,6 +110,8 @@ interface Product {
   name: string;
   /** Counter stock reference. Empty string when unassigned. */
   stockId: string;
+  /** Staff can't discount it at the till. Loaded with the detail only. */
+  noCounterDiscount?: boolean;
   /** Every variant's SKU and label barcode — list rows only, for search. */
   skus?: string[];
   barcodes?: string[];
@@ -132,6 +134,7 @@ interface Product {
 interface ProductFormData {
   name: string;
   stockId: string;
+  noCounterDiscount: boolean;
   description: string;
   category: string;
   categoryId: string;
@@ -307,6 +310,7 @@ const mapDetailToProduct = (raw: CatalogProductDetail): Product => ({
   id: raw.id,
   name: raw.name || '',
   stockId: raw.stock_id == null ? '' : String(raw.stock_id),
+  noCounterDiscount: Boolean(raw.no_counter_discount),
   description: raw.description || '',
   category: raw.category?.name || '',
   categoryId: raw.category?.id || '',
@@ -435,6 +439,7 @@ export const ProductManagement: React.FC = () => {
   const [formData, setFormData] = useState<ProductFormData>({
     name: '',
     stockId: '',
+    noCounterDiscount: false,
     description: '',
     category: '',
     categoryId: '',
@@ -749,6 +754,7 @@ export const ProductManagement: React.FC = () => {
     setFormData({
       name: detail.name,
       stockId: detail.stockId || '',
+      noCounterDiscount: Boolean(detail.noCounterDiscount),
       description: detail.description,
       category: detail.category,
       categoryId: detail.categoryId,
@@ -778,6 +784,7 @@ export const ProductManagement: React.FC = () => {
     setFormData({
       name: '',
       stockId: '',
+      noCounterDiscount: false,
       description: '',
       category: categories[0]?.name || '',
       categoryId: categories[0]?.id || '',
@@ -1237,6 +1244,7 @@ export const ProductManagement: React.FC = () => {
           description: formData.description,
           // Cleared field means "no stock ID", which is null rather than 0.
           stock_id: formData.stockId ? Number(formData.stockId) : null,
+          no_counter_discount: formData.noCounterDiscount,
           is_active: formData.status === 'Active',
         });
       } else {
@@ -1244,6 +1252,7 @@ export const ProductManagement: React.FC = () => {
           name: formData.name,
           category_id: formData.categoryId,
           stock_id: formData.stockId ? Number(formData.stockId) : null,
+          no_counter_discount: formData.noCounterDiscount,
           is_active: formData.status === 'Active',
           short_description: '',
           description: formData.description,
@@ -2097,6 +2106,20 @@ export const ProductManagement: React.FC = () => {
                   </p>
                   {formErrors.stockId ? <p className="text-[11px] text-destructive">{formErrors.stockId}</p> : null}
                 </div>
+                <label className="flex cursor-pointer items-start gap-2.5">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 h-4 w-4"
+                    checked={formData.noCounterDiscount}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, noCounterDiscount: e.target.checked }))}
+                  />
+                  <span>
+                    <span className="block text-sm font-medium">No discount at the counter (POS)</span>
+                    <span className="block text-[11px] text-muted-foreground">
+                      Staff can't discount this product at the till. Website offers and coupons still work.
+                    </span>
+                  </span>
+                </label>
                 <div className="grid grid-cols-2 gap-4 items-start">
                   <div ref={categoryFieldRef} className="grid gap-2">
                     <div className="flex items-center justify-between gap-2">

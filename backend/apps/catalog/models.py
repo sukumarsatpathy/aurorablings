@@ -169,6 +169,12 @@ class Product(SoftDeleteModel):
     is_active   = models.BooleanField(default=True, db_index=True)
     is_featured = models.BooleanField(default=False, db_index=True)
     is_digital  = models.BooleanField(default=False)
+    # The till refuses staff discounts on it. Website offers and coupons are
+    # separate and not affected.
+    no_counter_discount = models.BooleanField(
+        default=False,
+        help_text="Never discounted at the counter (POS). Only an admin can lower its price on a bill.",
+    )
     rating      = models.DecimalField(
         max_digits=3, decimal_places=2, default=0.0,
         validators=[MinValueValidator(0), MaxValueValidator(5)],

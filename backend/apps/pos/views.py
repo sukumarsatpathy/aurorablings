@@ -51,14 +51,14 @@ def _sale_lines(validated_items) -> list[dict]:
     lines = []
     for i in validated_items:
         if i.get("quick_item_id"):
-            lines.append({"quick_item_id": str(i["quick_item_id"]), "quantity": i["quantity"]})
+            line = {"quick_item_id": str(i["quick_item_id"]), "quantity": i["quantity"]}
         else:
             line = {"variant_id": str(i["variant_id"]), "quantity": i["quantity"]}
-            if i.get("price") is not None:
-                # A price for this sale only — checked and applied by order_service.
-                line["price"] = str(i["price"])
-                line["price_reason"] = i.get("price_reason") or ""
-            lines.append(line)
+        if i.get("price") is not None:
+            # A price for this sale only — checked and applied by order_service.
+            line["price"] = str(i["price"])
+            line["price_reason"] = i.get("price_reason") or ""
+        lines.append(line)
     return lines
 
 
@@ -859,6 +859,8 @@ class CatalogueSearchView(APIView):
                 "low_stock": _available(v) <= v.low_stock_threshold,
                 "image": self._thumbnail(v, request),
                 "needs_photos": v.product_id in photo_products,
+                # Marked "No discount at the counter": staff can't lower its price.
+                "no_discount": bool(v.product_id and v.product.no_counter_discount),
                 # The product's category and its parents — lets the till tell
                 # which hamper slot a scanned piece can go into.
                 "category_ids": _category_ids(v.product.category if v.product_id else None),

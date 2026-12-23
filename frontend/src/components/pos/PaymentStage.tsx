@@ -136,7 +136,8 @@ export function PaymentStage({
   const unaccounted = Number(
     (grandTotal - (subtotal - couponOff - manualOff + tax + shipping)).toFixed(2),
   );
-  const hasDiscount = couponOff > 0 || manualOff > 0;
+  const itemOff = Number(state?.item_savings ?? 0);
+  const hasDiscount = couponOff > 0 || manualOff > 0 || itemOff > 0;
 
   const backOut = async () => {
     setBusy(true);
@@ -255,6 +256,10 @@ export function PaymentStage({
             <dd className="tabular-nums">{money(subtotal)}</dd>
           </div>
 
+          {itemOff > 0 && (
+            <p className="text-xs text-emerald-700">Includes {money(itemOff)} off in item discounts</p>
+          )}
+
           {couponOff > 0 && (
             <div className="flex justify-between text-emerald-700">
               <dt>Coupon discount</dt>
@@ -302,7 +307,7 @@ export function PaymentStage({
 
           {hasDiscount && (
             <p className="pt-0.5 text-right text-xs font-semibold text-emerald-700">
-              {money(couponOff + manualOff)} saved
+              {money(couponOff + manualOff + itemOff)} saved
             </p>
           )}
         </dl>
@@ -489,7 +494,7 @@ export function PaymentStage({
             <div className="mt-2 flex gap-2">
               <button
                 type="button"
-                disabled={partPaid || isBooking}
+                disabled={partPaid || isBooking || !state}
                 className="flex-1 rounded-lg border border-border px-3 py-2 text-xs font-semibold disabled:opacity-40"
                 onClick={() => setDialog('discount')}
               >
@@ -565,7 +570,9 @@ export function PaymentStage({
       {dialog === 'discount' && (
         <DiscountDialog
           orderId={order.order_id}
-          orderTotal={total}
+          base={Number(state?.manual_discount_base ?? subtotal - couponOff)}
+          totalBefore={grandTotal + manualOff}
+          excluded={state?.manual_discount_excluded ?? []}
           onClose={() => setDialog('none')}
           onApplied={(grandTotal) => {
             setTotal(grandTotal);

@@ -181,11 +181,13 @@ function receipt(b: Builder, r: ReceiptData) {
   r.lines.forEach((l, i) => {
     const num = `${i + 1}.`.padEnd(3);
     wrap(l.name, LINE_WIDTH - 3).forEach((part, j) => b.line((j === 0 ? num : '   ') + part));
+    if (l.list_rate) b.lines(wrap(`Was ${l.list_rate}, now ${l.rate}`, LINE_WIDTH - 3).map((part) => `   ${part}`));
     b.line(cols('', `${l.quantity} x ${l.rate}`.padEnd(16) + l.amount.padStart(10))[0]);
   });
   b.rule().line(`Items: ${r.item_count}   Qty: ${r.quantity_total}`).lines(cols('Subtotal', r.subtotal));
   r.adjustments.forEach((a) => b.lines(cols(a.label, a.amount)));
   b.rule('=').bold(true).size(2).lines(cols('TOTAL', `Rs ${r.total}`, LINE_WIDTH / 2)).size(1).bold(false).rule('=');
+  if (r.savings) b.align('center').bold(true).line(`You saved Rs ${r.savings}`).bold(false).align('left');
 
   r.payments.forEach((p) => {
     b.lines(cols(p.label, p.amount));

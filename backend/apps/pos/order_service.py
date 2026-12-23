@@ -74,14 +74,74 @@ def discount_ceiling_pct() -> Decimal:
 PRICE_OVERRIDE_REASONS = DISCOUNT_REASONS + ("price_correction",)
 
 
+QUICK_KEY = "quick:"
+
+
+def _line_key(row) -> str:
+    """One key per bill line: a variant id, or "quick:<id>" for a quick item."""
+    if row.get("quick_item_id"):
+        return f"{QUICK_KEY}{row['quick_item_id']}"
+    return str(row.get("variant_id") or "")
+
+
+def _item_key(item) -> str:
+    """The same key for a line already on an order."""
+    if item.variant_id:
+        return str(item.variant_id)
+    return _line_key({"quick_item_id": (item.product_snapshot or {}).get("quick_item_id")})
+
+
+def price_cut(item) -> Decimal:
+    """How much was taken off each piece of this order line; zero if nothing was."""
+    override = (item.product_snapshot or {}).get("price_override") or {}
+    try:
+        cut = Decimal(str(override["list_price"])) - Decimal(str(override["price"]))
+    except (KeyError, ArithmeticError):
+        return ZERO
+    return max(ZERO, cut)
+
+
+def item_savings(order: Order) -> Decimal:
+    """Total the customer saved through item discounts. A corrected price is not a saving."""
+    return sum(
+        (
+            price_cut(i) * i.quantity for i in order.items.all()
+            if ((i.product_snapshot or {}).get("price_override") or {}).get("reason") != "price_correction"
+        ),
+        ZERO,
+    )
+
+
+def manual_discount_scope(order: Order) -> tuple[Decimal, list[dict]]:
+    """
+    What a whole-bill discount may be taken from, and the lines left out of it.
+
+    Left out: lines that already have their own lower price (so the two never
+    stack), and products marked "No discount at the counter".
+    """
+    excluded, left_out = [], ZERO
+    for item in order.items.select_related("variant__product"):
+        product = item.variant.product if item.variant_id else None
+        if price_cut(item) > ZERO:
+            why = "already_discounted"
+        elif product is not None and product.no_counter_discount:
+            why = "no_discount"
+        else:
+            continue
+        excluded.append({"name": item.product_name or item.sku, "why": why})
+        left_out += item.line_total
+    base = (order.subtotal or ZERO) - (order.discount_amount or ZERO) - left_out
+    return max(ZERO, base), excluded
+
+
 def _extract_overrides(items: list[dict]) -> tuple[list[dict], dict]:
     clean, overrides = [], {}
     for row in items or []:
         row = dict(row)
         price = row.pop("price", None)
         reason = row.pop("price_reason", "")
-        if price not in (None, "") and row.get("variant_id"):
-            overrides[str(row["variant_id"])] = {
+        if price not in (None, "") and _line_key(row):
+            overrides[_line_key(row)] = {
                 "price": Decimal(str(price)).quantize(Decimal("0.01")),
                 "reason": str(reason or "").strip(),
             }
@@ -93,16 +153,26 @@ def _check_overrides(overrides: dict, *, staff, coupon_code: str = "") -> dict:
     if not overrides:
         return {}
     from apps.catalog.models import ProductVariant
+    from apps.pos.models import POSQuickItem
 
-    variants = ProductVariant.objects.in_bulk([vid for vid in overrides])
+    quick_ids = [key[len(QUICK_KEY):] for key in overrides if key.startswith(QUICK_KEY)]
+    quick = {f"{QUICK_KEY}{i.id}": i for i in POSQuickItem.objects.filter(pk__in=quick_ids)}
+    variants = ProductVariant.objects.select_related("product").in_bulk(
+        [key for key in overrides if not key.startswith(QUICK_KEY)]
+    )
     checked = {}
     ceiling = discount_ceiling_pct()
     is_admin = getattr(staff, "role", "") == "admin"
     for vid, data in overrides.items():
-        variant = variants.get(vid) or next((v for k, v in variants.items() if str(k) == vid), None)
-        if variant is None:
-            continue   # the order pipeline refuses unknown variants itself
-        list_price = variant.effective_price
+        blocked = False
+        if vid in quick:
+            name, list_price = quick[vid].name, quick[vid].price
+        else:
+            variant = variants.get(vid) or next((v for k, v in variants.items() if str(k) == vid), None)
+            if variant is None:
+                continue   # the order pipeline refuses unknown lines itself
+            name, list_price = variant.sku, variant.effective_price
+            blocked = variant.product.no_counter_discount
         price = data["price"]
         if price <= 0:
             raise POSOrderError("A price must be more than zero.")
@@ -110,13 +180,15 @@ def _check_overrides(overrides: dict, *, staff, coupon_code: str = "") -> dict:
             continue
         if data["reason"] not in PRICE_OVERRIDE_REASONS:
             raise POSOrderError(
-                f"Choose a reason for changing the price of {variant.sku}: {', '.join(PRICE_OVERRIDE_REASONS)}."
+                f"Choose a reason for changing the price of {name}: {', '.join(PRICE_OVERRIDE_REASONS)}."
             )
         if price < list_price:
+            if blocked and not is_admin:
+                raise POSOrderError(f"{name} is marked No discount. Only an admin can lower its price.")
             pct = ((list_price - price) / list_price * Decimal("100")).quantize(Decimal("0.01"))
             if pct > ceiling and not is_admin:
                 raise POSOrderError(
-                    f"{variant.sku}: {pct}% off is over the {ceiling}% staff limit. An admin must set this price."
+                    f"{name}: {pct}% off is over the {ceiling}% staff limit. An admin must set this price."
                 )
         checked[vid] = {**data, "list_price": list_price}
     if checked and (coupon_code or "").strip():
@@ -129,8 +201,8 @@ def _apply_overrides_to_order(order: Order, overrides: dict, *, staff) -> None:
     from apps.pos import quick_items
 
     changed = False
-    for item in order.items.filter(hamper__isnull=True, variant_id__in=list(overrides)):
-        data = overrides.get(str(item.variant_id))
+    for item in order.items.filter(hamper__isnull=True):
+        data = overrides.get(_item_key(item))
         if not data:
             continue
         item.unit_price = data["price"]
@@ -159,8 +231,8 @@ def _apply_overrides_to_quote(priced: dict, overrides: dict, *, fulfilment_type:
     rows = []
     for row in priced.get("items", []):
         row = dict(row)
-        data = overrides.get(str(row.get("variant_id")))
-        if data and not row.get("hamper_id") and not row.get("quick_item_id"):
+        data = overrides.get(_line_key(row))
+        if data and not row.get("hamper_id"):
             row["list_price"] = row.get("unit_price")
             row["unit_price"] = data["price"]
             row["line_total"] = (data["price"] * int(row.get("quantity") or 0)).quantize(Decimal("0.01"))
@@ -606,9 +678,12 @@ def apply_manual_discount(
     if reason not in DISCOUNT_REASONS:
         raise POSOrderError(f"Reason must be one of: {', '.join(DISCOUNT_REASONS)}.")
 
-    base = (order.subtotal or ZERO) - (order.discount_amount or ZERO)
+    base, excluded = manual_discount_scope(order)
     if base <= ZERO:
-        raise POSOrderError("Nothing left to discount on this sale.")
+        raise POSOrderError(
+            "Every item on this sale already has a discount or is marked No discount."
+            if excluded else "Nothing left to discount on this sale."
+        )
 
     if percent is not None:
         pct = Decimal(str(percent))
@@ -622,7 +697,7 @@ def apply_manual_discount(
     if off <= ZERO:
         raise POSOrderError("A discount must be positive.")
     if off > base:
-        raise POSOrderError("A discount cannot exceed the value of the sale.")
+        raise POSOrderError("A discount cannot exceed the value of the items it applies to.")
 
     ceiling = discount_ceiling_pct()
     if pct > ceiling and approved_by is None:

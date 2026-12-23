@@ -46,7 +46,8 @@ const inputClass =
  * Variant — swap to another variant of the same product (gold → silver).
  * Product — fix the catalogue itself: name, regular price (the website shows
  *   it too), shelf count (with a reason; goes through the stock ledger).
- * Quick items have no catalogue entry: only name / price / count, here.
+ * Quick items have no catalogue entry: name / price / count, and a price for
+ * this sale.
  */
 export function LineEditDialog({ entry, isAdmin, unitsInCart, onClose, onSetPrice, onSwitch, onProductSaved }: Props) {
   const row = entry.row;
@@ -61,6 +62,8 @@ export function LineEditDialog({ entry, isAdmin, unitsInCart, onClose, onSetPric
   const [reason, setReason] = useState(entry.priceOverride?.reason ?? '');
   const priceValue = Number(price);
   const offPct = listPrice > 0 && priceValue < listPrice ? ((listPrice - priceValue) / listPrice) * 100 : 0;
+  // Marked "No discount" in the catalogue: staff can't go below the usual price.
+  const blocked = Boolean(row.no_discount) && !isAdmin && priceValue < listPrice;
   const overLimit = offPct > STAFF_PRICE_CEILING_PCT && !isAdmin;
 
   // variants
@@ -88,6 +91,7 @@ export function LineEditDialog({ entry, isAdmin, unitsInCart, onClose, onSetPric
       return;
     }
     if (!reason) return setError('Choose a reason for the changed price.');
+    if (blocked) return setError('This product is marked No discount. Only an admin can lower its price.');
     if (overLimit) {
       return setError(
         `${offPct.toFixed(1)}% off is over the ${STAFF_PRICE_CEILING_PCT}% staff limit. An admin must set this price, or use Manual discount with approval at payment.`,
@@ -138,7 +142,10 @@ export function LineEditDialog({ entry, isAdmin, unitsInCart, onClose, onSetPric
   };
 
   const tabs: Array<{ key: Tab; label: string }> = isQuick
-    ? [{ key: 'product', label: 'Edit quick item' }]
+    ? [
+        { key: 'product', label: 'Edit quick item' },
+        { key: 'price', label: 'Price for this sale' },
+      ]
     : [
         { key: 'price', label: 'Price for this sale' },
         { key: 'variant', label: 'Switch variant' },
