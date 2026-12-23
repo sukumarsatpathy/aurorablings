@@ -167,7 +167,9 @@ def unsold_older_than(days: int):
 @transaction.atomic
 def delete_unsold(*, older_than_days: int, staff=None, dry_run: bool = False) -> int:
     """Bulk clean-up: delete every never-sold quick item older than N days."""
-    items = list(unsold_older_than(older_than_days).select_for_update())
+    # Lock the quick items only: "never sold" is an outer join to the sale
+    # lines, and Postgres refuses FOR UPDATE on that side.
+    items = list(unsold_older_than(older_than_days).select_for_update(of=("self",)))
     if dry_run:
         return len(items)
     for item in items:
