@@ -1,5 +1,7 @@
 from decimal import Decimal
+from unittest.mock import patch
 
+from django.core.files.storage import default_storage
 from django.test import TestCase
 from rest_framework.test import APIClient
 
@@ -7,6 +9,7 @@ from apps.accounts.models import User
 from apps.orders.models import Order, OrderItem, OrderStatus, PaymentStatus, PaymentMethod
 from apps.invoices.models import Invoice
 from apps.invoices.services.invoice_service import InvoiceService
+from apps.invoices.services.pdf_service import PDFService
 
 
 class InvoiceSystemTests(TestCase):
@@ -115,3 +118,68 @@ class InvoiceSystemTests(TestCase):
         refreshed = Invoice.objects.get(order=self.order)
         self.assertEqual(refreshed.id, first.id)
         self.assertIsNotNone(refreshed.generated_at)
+
+    # ── counter discount ────────────────────────────────────
+
+    def _discount(self, amount="90.00", coupon="0"):
+        self.order.discount_amount = Decimal(coupon)
+        self.order.manual_discount_amount = Decimal(amount)
+        self.order.manual_discount_reason = "bulk_purchase"
+        self.order.grand_total = Decimal("1050.00") - Decimal(amount) - Decimal(coupon)
+        self.order.save()
+
+    def _html(self):
+        return PDFService.render_invoice_html(context=InvoiceService.build_invoice_context(order=self.order))
+
+    def test_counter_discount_is_listed_and_the_figures_add_up(self):
+        self._discount()
+        html = self._html()
+        self.assertIn("Discount (Bulk purchase)", html)
+        self.assertIn("- INR 90.00", html)
+        self.assertEqual(html.count("totals-row discount"), 1)   # no extra "Discount 0" line
+        c = InvoiceService.build_invoice_context(order=self.order)
+        self.assertEqual(
+            c["subtotal"] + c["shipping"] + c["tax"] - c["discount"] - c["manual_discount"], c["total"],
+        )
+
+    def test_coupon_and_counter_discount_are_both_listed(self):
+        self._discount(coupon="50")
+        self.assertEqual(self._html().count("totals-row discount"), 2)
+
+    def test_invoice_without_counter_discount_is_unchanged(self):
+        html = self._html()
+        self.assertEqual(html.count("totals-row discount"), 1)
+        self.assertIn("- INR 50.00", html)
+        self.assertNotIn("Discount (", html)
+
+    def test_saved_pdf_is_reused_until_the_money_changes(self):
+        """The PDF is made when the sale is created: before any discount or payment."""
+        self.order.payment_status = PaymentStatus.PENDING
+        self.order.save()
+        with patch.object(
+            PDFService, "render_pdf_from_html_with_engine", return_value=(b"%PDF-1.4 test", "weasyprint"),
+        ) as render:
+            def fetch():
+                return InvoiceService.get_or_generate_invoice(order=Order.objects.get(pk=self.order.pk))
+
+            first = fetch().file.name
+            fetch()
+            self.assertEqual(render.call_count, 1)
+
+            self._discount()
+            second = fetch()
+            self.assertEqual(render.call_count, 2)
+            self.assertIn("Discount (Bulk purchase)", render.call_args.kwargs["html"])
+            if second.file.name != first:
+                self.assertFalse(default_storage.exists(first))
+
+            self.order.payment_status = PaymentStatus.PAID
+            self.order.save()
+            fetch()
+            fetch()
+            self.assertEqual(render.call_count, 3)
+
+    def test_download_keeps_a_clean_file_name(self):
+        for _ in range(2):
+            invoice = InvoiceService.get_or_generate_invoice(order=self.order, regenerate=True)
+        self.assertEqual(InvoiceService.invoice_filename(invoice=invoice), f"AB-INV-{self.order.order_number}.pdf")

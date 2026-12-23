@@ -149,7 +149,8 @@
       <div class="totals-row"><span class="t-label">Subtotal</span><span class="t-value">{{ currency }} {{ subtotal }}</span></div>
       <div class="totals-row"><span class="t-label">Shipping</span><span class="t-value">{{ currency }} {{ shipping }}</span></div>
       <div class="totals-row"><span class="t-label">Tax</span><span class="t-value">{{ currency }} {{ tax }}</span></div>
-      <div class="totals-row discount"><span class="t-label">Discount</span><span class="t-value">- {{ currency }} {{ discount }}</span></div>
+      {% if discount or not manual_discount %}<div class="totals-row discount"><span class="t-label">Discount</span><span class="t-value">- {{ currency }} {{ discount }}</span></div>{% endif %}
+      {% if manual_discount %}<div class="totals-row discount"><span class="t-label">{{ manual_discount_label }}</span><span class="t-value">- {{ currency }} {{ manual_discount }}</span></div>{% endif %}
       <div class="totals-row grand"><span class="t-label">Grand Total</span><span class="t-value">{{ currency }} {{ total }}</span></div>
     </div>
   </div>

@@ -164,6 +164,9 @@ class InvoiceService:
             "shipping": order.shipping_cost,
             "tax": order.tax_amount,
             "discount": order.discount_amount,
+            # Taken off the whole bill at the counter. Worded as on the receipt.
+            "manual_discount": order.manual_discount_amount,
+            "manual_discount_label": cls._manual_discount_label(order=order),
             "total": order.grand_total,
             "currency": order.currency,
             "payment_method": cls._payment_method_label(order=order),
@@ -175,6 +178,32 @@ class InvoiceService:
             "fulfilment_label": cls._fulfilment_label(order=order),
             "photo_info": cls._photo_info(order=order),
         }
+
+    @classmethod
+    def _manual_discount_label(cls, *, order) -> str:
+        reason = (order.manual_discount_reason or "").replace("_", " ").strip().capitalize()
+        return f"Discount ({reason})" if reason else "Discount"
+
+    @classmethod
+    def _order_signature(cls, *, order) -> str:
+        """
+        The money on the invoice, as a fingerprint.
+
+        The PDF is first made when the order is placed. A counter sale can be
+        discounted after that, and every order is paid after that, so a saved
+        PDF is only reused while these still match.
+        """
+        parts = [
+            order.subtotal, order.shipping_cost, order.tax_amount,
+            order.discount_amount, order.manual_discount_amount, order.grand_total,
+        ]
+        # Same text whether the value is fresh (Decimal("90")) or read back (90.00).
+        text = [f"{Decimal(str(p or 0)):.2f}" for p in parts]
+        text += [
+            order.manual_discount_reason or "", order.payment_status or "",
+            cls._payment_method_label(order=order),
+        ]
+        return hashlib.sha256("|".join(text).encode()).hexdigest()
 
     @classmethod
     def _payment_method_label(cls, *, order) -> str:
@@ -231,11 +260,16 @@ class InvoiceService:
             invoice.invoice_number = cls.build_invoice_number(order=order)
 
         template_signature = cls._current_template_signature()
+        order_signature = cls._order_signature(order=order)
         if invoice.file and not regenerate and cls._invoice_file_exists(invoice=invoice):
             metadata = invoice.metadata or {}
             render_engine = str(metadata.get("render_engine", "")).lower()
             existing_signature = str(metadata.get("template_signature", ""))
-            if render_engine == "weasyprint" and existing_signature and existing_signature == template_signature:
+            if (
+                render_engine == "weasyprint"
+                and existing_signature and existing_signature == template_signature
+                and metadata.get("order_signature") == order_signature
+            ):
                 return invoice
             regenerate = True
 
@@ -244,6 +278,7 @@ class InvoiceService:
         pdf_bytes, render_engine = PDFService.render_pdf_from_html_with_engine(html=html)
 
         filename = f"{invoice.invoice_number}.pdf"
+        previous_file = invoice.file.name if invoice.file else ""
         invoice.file.save(filename, ContentFile(pdf_bytes), save=False)
         invoice.file_size = len(pdf_bytes)
         invoice.generated_at = timezone.now()
@@ -252,8 +287,15 @@ class InvoiceService:
             "regenerated": bool(regenerate),
             "render_engine": render_engine,
             "template_signature": template_signature,
+            "order_signature": order_signature,
         }
         invoice.save()
+        if previous_file and previous_file != invoice.file.name:
+            # Replaced, so don't leave the out-of-date PDF behind.
+            try:
+                default_storage.delete(previous_file)
+            except Exception:
+                pass
         return invoice
 
     @classmethod
@@ -264,4 +306,5 @@ class InvoiceService:
 
     @classmethod
     def invoice_filename(cls, *, invoice: Invoice) -> str:
-        return Path(invoice.file.name).name if invoice.file else f"{invoice.invoice_number}.pdf"
+        # Not the stored name: storage adds random letters when a PDF is replaced.
+        return f"{invoice.invoice_number}.pdf"
