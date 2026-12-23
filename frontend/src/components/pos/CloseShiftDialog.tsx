@@ -8,6 +8,8 @@ interface Props {
   shiftId: string;
   onCancel: () => void;
   onClosed: () => void;
+  /** Bills still on hold — a reminder only; they stay saved after the close. */
+  heldBills?: number;
 }
 
 /**
@@ -22,7 +24,7 @@ interface Props {
  * moment unmatched cash hides, so the override is deliberate, second-tap, and
  * recorded with the reason typed into the note.
  */
-export function CloseShiftDialog({ shiftId, onCancel, onClosed }: Props) {
+export function CloseShiftDialog({ shiftId, onCancel, onClosed, heldBills = 0 }: Props) {
   const [summary, setSummary] = useState<ShiftSummary | null>(null);
   const [counted, setCounted] = useState('');
   const [note, setNote] = useState('');
@@ -72,6 +74,13 @@ export function CloseShiftDialog({ shiftId, onCancel, onClosed }: Props) {
     <div className="fixed inset-0 z-40 grid place-items-center overflow-y-auto bg-black/50 p-5">
       <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-xl">
         <h3 className="text-base font-semibold">Close shift</h3>
+
+        {heldBills > 0 && (
+          <p className="mt-3 rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-800">
+            {heldBills} {heldBills === 1 ? 'bill is' : 'bills are'} still on hold. You can close now;{' '}
+            {heldBills === 1 ? 'it stays' : 'they stay'} saved under Held bills.
+          </p>
+        )}
 
         {!summary ? (
           <p className="mt-4 text-sm text-muted-foreground">Loading the shift figures…</p>

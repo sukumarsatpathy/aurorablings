@@ -67,10 +67,11 @@ export function hamperUsage(template: HamperTemplate, entries: CartEntry[]) {
   return { slots, overflow, packed };
 }
 
-const newKey = () =>
+export const newKey = () =>
   typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    : // Older tablets: still a proper UUID, because the server checks held-bill ids.
+      'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16));
 
 const STORAGE_KEY = 'pos_cart_v1';
 /** A cart older than this is yesterday's, not an interrupted sale. */
@@ -87,14 +88,18 @@ interface Stored {
 /**
  * Today's rows for a set of cart keys. Catalogue variants and quick items are
  * fetched from their own endpoints; a failure on the quick side never costs the
- * catalogue lines.
+ * catalogue lines — unless `strict`, where any failure is thrown so a held bill
+ * is never opened with pieces silently missing.
  */
-async function fetchRows(keys: string[]): Promise<CatalogueRow[]> {
+async function fetchRows(keys: string[], strict = false): Promise<CatalogueRow[]> {
   const variantIds = keys.filter((k) => !k.startsWith(QUICK_PREFIX));
   const quickIds = keys.filter((k) => k.startsWith(QUICK_PREFIX)).map((k) => k.slice(QUICK_PREFIX.length));
   const [variants, quick] = await Promise.all([
     posService.catalogueByIds(variantIds),
-    quickItemService.byIds(quickIds).catch(() => []),
+    quickItemService.byIds(quickIds).catch((err) => {
+      if (strict) throw err;
+      return [];
+    }),
   ]);
   return [...variants, ...quick.map(quickItemToRow)];
 }
@@ -124,9 +129,13 @@ function lineKey(line: { variant_id?: string; quick_item_id?: string }): string 
 async function rebuildHampers(
   stored: Array<{ template_id: string | null; gift_message?: string; items: Array<{ variant_id: string; quantity: number }> }>,
   rows: CatalogueRow[],
+  strict = false,
 ): Promise<PosHamper[]> {
   if (!stored.length) return [];
-  const templates = await hamperService.list().catch(() => [] as HamperTemplate[]);
+  const templates = await hamperService.list().catch((err) => {
+    if (strict) throw err;
+    return [] as HamperTemplate[];
+  });
   const out: PosHamper[] = [];
   for (const h of stored) {
     const template = templates.find((t) => t.id === h.template_id && t.is_active);
@@ -139,6 +148,66 @@ async function rebuildHampers(
     out.push({ key: newKey(), template, giftMessage: h.gift_message || '', entries });
   }
   return out;
+}
+
+/** A held bill's cart, re-read against today's catalogue and ready to show. */
+export interface PreparedCart {
+  entries: CartEntry[];
+  hampers: PosHamper[];
+  /** What changed while it was held, in words; '' when nothing did. */
+  note: string;
+}
+
+/**
+ * Load a held bill's lines. Throws if anything can't be fetched, so the caller
+ * can leave the bill on the list and try again.
+ */
+export async function prepareCart(lines: CartLine[], heldHampers: PosHamperLine[]): Promise<PreparedCart> {
+  const hamperKeys = heldHampers.flatMap((h) => h.items.map((i) => i.variant_id));
+  const rows = await fetchRows([...new Set([...lines.map(lineKey), ...hamperKeys])], true);
+  const hampers = await rebuildHampers(heldHampers, rows, true);
+
+  // Pieces packed in hampers share the shelf with the loose ones.
+  const packed: Record<string, number> = {};
+  for (const h of hampers) {
+    for (const e of h.entries) packed[e.row.variant_id] = (packed[e.row.variant_id] || 0) + e.quantity;
+  }
+
+  const entries: CartEntry[] = [];
+  let gone = 0;
+  let reduced = 0;
+  for (const line of lines) {
+    const row = rows.find((r) => r.variant_id === lineKey(line));
+    const left = row ? row.stock - (packed[row.variant_id] || 0) : 0;
+    const quantity = row?.track_inventory ? Math.min(line.quantity, left) : line.quantity;
+    if (!row || quantity <= 0) {
+      gone += 1;
+      continue;
+    }
+    if (quantity < line.quantity) reduced += 1;
+    entries.push({
+      row,
+      quantity,
+      priceOverride: line.price ? { price: line.price, reason: line.price_reason || '' } : null,
+    });
+  }
+  const lostHampers = heldHampers.length - hampers.length;
+  const lostPieces =
+    heldHampers.reduce((n, h) => n + h.items.length, 0) -
+    hampers.reduce((n, h) => n + h.entries.length, 0);
+  const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  return {
+    entries,
+    hampers,
+    note: [
+      gone ? `${count(gone, 'item')} no longer available` : '',
+      reduced ? `${count(reduced, 'item')} reduced to available stock` : '',
+      lostHampers ? `${count(lostHampers, 'hamper')} removed — that box is no longer sold` : '',
+      lostPieces && !lostHampers ? `${count(lostPieces, 'hamper piece')} no longer available` : '',
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  };
 }
 
 export function usePosCart() {
@@ -329,6 +398,13 @@ export function usePosCart() {
     },
     [],
   );
+
+  /** Put a prepared held bill on the till. */
+  const load = useCallback((prepared: PreparedCart) => {
+    setEntries(prepared.entries);
+    setHampers(prepared.hampers);
+    setRestoreNote(prepared.note);
+  }, []);
 
   // ── line edits ────────────────────────────────────────────
   /** Price for this sale only on a loose line; null clears it back to the list price. */
@@ -541,6 +617,7 @@ export function usePosCart() {
     setQuantity,
     remove,
     replaceFromLines,
+    load,
     clear,
   };
 }

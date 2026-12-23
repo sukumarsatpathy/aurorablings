@@ -8,7 +8,7 @@ interface Props {
   orderId: string;
   shiftId: string;
   balanceDue: string;
-  /** Split: take part in cash now, then raise a QR for the rest. */
+  /** Split: take part in cash now, then ask how the rest is paid. */
   split?: boolean;
   onClose: () => void;
   onTaken: (result: { balance_due: string; order_payment_status: string }) => void;
@@ -22,9 +22,9 @@ interface Props {
  * movement, never revenue. Conflating them is how a stall's takings quietly
  * inflate, so the server stores both and this screen collects both.
  *
- * In split mode the cash leg is taken first and the remainder goes to a QR. That
- * order matters: cash is instant and its amount is known, so the QR can be raised
- * for an exact figure. The other way round is guessing how much cash a customer
+ * In split mode the cash leg is taken first, then staff choose how the remainder
+ * is paid. That order matters: cash is instant and its amount is known, so the
+ * rest is an exact figure whichever way it is paid. The other way round is guessing how much cash a customer
  * will produce, and refunding a gateway payment over a ₹200 gap.
  */
 export function CashTenderDialog({
@@ -77,13 +77,13 @@ export function CashTenderDialog({
     <div className="fixed inset-0 z-40 grid place-items-center overflow-y-auto bg-black/50 p-5">
       <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-xl">
         <h3 className="text-base font-semibold">
-          {split ? 'Split payment · cash leg first' : 'Cash tender'}
+          {split ? 'Split payment · cash first' : 'Cash tender'}
         </h3>
 
         {split && (
           <p className="mt-3 rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-emerald-800">
-            Take the cash first. The QR is then raised for the exact remainder, so the
-            customer can never be charged twice for the part they've already paid.
+            Take the cash first. You then choose how the customer pays the exact
+            remainder: UPI QR, Paytm or PhonePe.
           </p>
         )}
 
@@ -134,7 +134,7 @@ export function CashTenderDialog({
           {split ? (
             remaining > 0 ? (
               <div className="flex items-baseline justify-between rounded-lg bg-amber-500/10 px-3 py-2.5 text-amber-800">
-                <span className="text-sm">Remaining, to collect by UPI</span>
+                <span className="text-sm">Remaining to collect</span>
                 <span className="text-xl font-semibold tabular-nums">{money(remaining)}</span>
               </div>
             ) : (
@@ -174,7 +174,7 @@ export function CashTenderDialog({
             className="flex-1 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground disabled:opacity-50"
             onClick={() => void submit()}
           >
-            {busy ? 'Recording…' : split ? 'Take cash, then QR' : 'Complete sale'}
+            {busy ? 'Recording…' : split ? 'Take cash, then choose' : 'Complete sale'}
           </button>
         </div>
       </div>

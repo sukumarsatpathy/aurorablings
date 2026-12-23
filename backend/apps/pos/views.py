@@ -1634,3 +1634,62 @@ class CatalogueEditView(APIView):
         view.request = request
         rows = view._rows(CatalogueSearchView._sellable_variants().filter(pk=variant.pk))
         return Response(rows[0] if rows else {})
+
+
+# ─────────────────────────────────────────────────────────────
+#  Held bills — park a cart, serve someone else
+#
+#  GET/POST /pos/held-bills/            → the list / hold a cart
+#  POST /pos/held-bills/{id}/open/      → take it off the list, onto this till
+#  POST /pos/held-bills/{id}/discard/   → throw it away
+# ─────────────────────────────────────────────────────────────
+
+class HeldBillListView(APIView):
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+
+    def get(self, request):
+        from apps.pos import held_bills
+
+        return Response([held_bills.serialise(b) for b in held_bills.open_bills()])
+
+    def post(self, request):
+        import json
+
+        from django.core.serializers.json import DjangoJSONEncoder
+
+        from apps.pos import held_bills
+        from .serializers import HoldBillSerializer
+
+        payload = HoldBillSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        body = payload.validated_data
+        terminal = POSTerminal.objects.filter(pk=body["terminal"]).first() if body.get("terminal") else None
+        try:
+            bill = held_bills.hold(
+                bill_id=body["id"], staff=request.user, label=body["label"],
+                subtotal=body["subtotal"], terminal=terminal,
+                # Validated values as plain JSON (ids and prices become text).
+                data=json.loads(json.dumps(body["data"], cls=DjangoJSONEncoder)),
+            )
+        except held_bills.HeldBillError as exc:
+            return _bad(exc)
+        return Response(held_bills.serialise(bill), status=status.HTTP_201_CREATED)
+
+
+class HeldBillCloseView(APIView):
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+    discard = False
+
+    def post(self, request, bill_id):
+        from apps.pos import held_bills
+
+        claim_key = serializers.UUIDField(required=False, allow_null=True).run_validation(
+            request.data.get("claim_key"),
+        )
+        try:
+            bill = held_bills.close(
+                bill_id=bill_id, staff=request.user, claim_key=claim_key, discard=self.discard,
+            )
+        except held_bills.HeldBillError as exc:
+            return _bad(exc, status.HTTP_409_CONFLICT)
+        return Response(held_bills.serialise(bill))

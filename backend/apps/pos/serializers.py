@@ -360,3 +360,69 @@ class CatalogueEditSerializer(serializers.Serializer):
     price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"), required=False)
     on_hand = serializers.IntegerField(min_value=0, max_value=99999, required=False)
     stock_reason = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
+
+
+# ── Held bills ───────────────────────────────────────────────
+# The cart as the till had it. Shape only: products, prices and stock are
+# checked when the sale is created, like any other cart.
+
+class HeldLineSerializer(serializers.Serializer):
+    variant_id = serializers.UUIDField(required=False)
+    quick_item_id = serializers.UUIDField(required=False)
+    quantity = serializers.IntegerField(min_value=1, max_value=99999)
+    price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0"), required=False)
+    price_reason = serializers.CharField(max_length=40, required=False, allow_blank=True)
+
+    def validate(self, attrs):
+        if bool(attrs.get("variant_id")) == bool(attrs.get("quick_item_id")):
+            raise serializers.ValidationError("Each line is one product or one quick item.")
+        return attrs
+
+
+class HeldHamperItemSerializer(serializers.Serializer):
+    variant_id = serializers.UUIDField()
+    quantity = serializers.IntegerField(min_value=1, max_value=99999)
+
+
+class HeldHamperSerializer(serializers.Serializer):
+    template_id = serializers.UUIDField()
+    gift_message = serializers.CharField(max_length=1000, required=False, allow_blank=True, default="")
+    items = HeldHamperItemSerializer(many=True, max_length=200)
+
+
+class HeldCustomerSerializer(serializers.Serializer):
+    id = serializers.CharField(max_length=64, required=False, allow_null=True, allow_blank=True)
+    name = serializers.CharField(max_length=255, required=False, allow_null=True, allow_blank=True, default="")
+    phone = serializers.CharField(max_length=30, required=False, allow_null=True, allow_blank=True, default="")
+    email = serializers.CharField(max_length=254, required=False, allow_null=True, allow_blank=True, default="")
+    createAccount = serializers.BooleanField(required=False, allow_null=True, default=False)
+    existing = serializers.BooleanField(required=False, allow_null=True)
+    orders = serializers.IntegerField(required=False, allow_null=True)
+    dateOfBirth = serializers.CharField(max_length=10, required=False, allow_null=True, allow_blank=True)
+    anniversaryDate = serializers.CharField(max_length=10, required=False, allow_null=True, allow_blank=True)
+
+
+class HeldAddressSerializer(serializers.Serializer):
+    full_name = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    phone = serializers.CharField(max_length=30, required=False, allow_blank=True, default="")
+    line1 = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    line2 = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    city = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
+    state = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
+    pincode = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
+
+
+class HeldDataSerializer(serializers.Serializer):
+    lines = HeldLineSerializer(many=True, max_length=200)
+    hampers = HeldHamperSerializer(many=True, max_length=50)
+    customer = HeldCustomerSerializer(required=False, allow_null=True, default=None)
+    fulfilment = serializers.ChoiceField(choices=["carry_away", "ship", "pickup"], default="carry_away")
+    address = HeldAddressSerializer(required=False, allow_null=True, default=None)
+
+
+class HoldBillSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    label = serializers.CharField(max_length=80, required=False, allow_blank=True, default="")
+    subtotal = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0"), default=Decimal("0"))
+    terminal = serializers.UUIDField(required=False, allow_null=True)
+    data = HeldDataSerializer()

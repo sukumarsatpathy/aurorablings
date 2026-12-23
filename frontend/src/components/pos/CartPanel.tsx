@@ -12,6 +12,8 @@ interface Props {
   /** Opens the line editor (price for this sale, switch variant, edit product). */
   onEdit?: (variantId: string) => void;
   onCreateOrder: () => void;
+  /** Put this bill aside and serve someone else. */
+  onHold?: () => void;
   error?: string;
   /** Shown between the lines and the totals — the delivery choice lives here. */
   beforeTotals?: ReactNode;
@@ -45,6 +47,7 @@ export function CartPanel({
   onRemove,
   onEdit,
   onCreateOrder,
+  onHold,
   error,
   beforeTotals,
   createLabel,
@@ -189,6 +192,16 @@ export function CartPanel({
         >
           {busy ? 'Creating sale…' : createLabel || 'Create sale'}
         </button>
+        {onHold && (
+          <button
+            type="button"
+            disabled={isEmpty || busy}
+            onClick={onHold}
+            className="mt-2 w-full rounded-lg border border-border px-4 py-2 text-sm font-semibold disabled:opacity-50"
+          >
+            Hold bill
+          </button>
+        )}
       </div>
     </div>
   );

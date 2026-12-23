@@ -6,6 +6,7 @@ import posService, { UPI_PROVIDER_NAMES, type PaymentState, type PosBooking, typ
 import { AdvanceDialog } from './AdvanceDialog';
 import { CashTenderDialog } from './CashTenderDialog';
 import { DiscountDialog } from './DiscountDialog';
+import { HoldBillDialog } from './HoldBillDialog';
 import { ManualUpiDialog } from './ManualUpiDialog';
 import { ReceiptPanel } from './ReceiptPanel';
 import { UpiQrScreen } from './UpiQrScreen';
@@ -30,6 +31,20 @@ interface Props {
     lines: Array<{ variant_id?: string; quick_item_id?: string; quantity: number }>,
     hampers?: NonNullable<PaymentState['hampers']>,
   ) => void;
+  /** Name shown in the hold dialog when the sale has a customer. */
+  customerName?: string;
+  /**
+   * Nothing paid yet: the order has just been cancelled (its stock is free) and
+   * its lines should be put aside as a held bill. Resolves once that is done.
+   */
+  onHold: (
+    label: string,
+    lines: Array<{ variant_id?: string; quick_item_id?: string; quantity: number; price?: string; price_reason?: string }>,
+    hampers: NonNullable<PaymentState['hampers']>,
+    subtotal: number,
+  ) => Promise<void>;
+  /** Money already taken: leave the sale as it is and free the till. */
+  onSetAside: () => void;
 }
 
 type Collection = Parameters<typeof UpiQrScreen>[0]['collection'];
@@ -48,9 +63,12 @@ export function PaymentStage({
   onFinished,
   onVoided,
   onBack,
+  customerName,
+  onHold,
+  onSetAside,
 }: Props) {
   const { state, refresh } = usePaymentPolling(order.order_id, true);
-  const [dialog, setDialog] = useState<'none' | 'cash' | 'split' | 'discount' | 'paytm' | 'phonepe' | 'advance'>('none');
+  const [dialog, setDialog] = useState<'none' | 'cash' | 'split' | 'discount' | 'paytm' | 'phonepe' | 'advance' | 'hold'>('none');
   // A QR raised for an advance: the sale is booked once that payment lands.
   const [pendingBooking, setPendingBooking] = useState<{ dueDate: string; note: string; paidBefore: number } | null>(null);
   // Booked in this visit: show the advance receipt and finish the sale on screen.
@@ -133,6 +151,20 @@ export function PaymentStage({
     } finally {
       setBusy(false);
     }
+  };
+
+  /**
+   * Hold before any money has arrived: cancel the order first — the server
+   * refuses if a payment has just landed — then put its lines aside.
+   */
+  const holdSale = async (label: string) => {
+    try {
+      await posService.voidSale(order.order_id, 'held for later');
+    } catch (err) {
+      void refresh();
+      throw err;
+    }
+    await onHold(label, [...(state?.items ?? []), ...(state?.quick_items ?? [])], state?.hampers ?? [], subtotal);
   };
 
   const raiseQr = async () => {
@@ -339,7 +371,7 @@ export function PaymentStage({
             {/*
               Three actions, none of them pre-chosen.
 
-              UPI used to carry the filled primary style while Cash and Split
+              The QR used to carry the filled primary style while Cash and Split
               were outlined. Everywhere else in this UI filled-versus-outlined
               means *selected*, so the screen read as "UPI is already chosen,
               waiting for a QR" — and waiting is the reasonable response to
@@ -353,7 +385,9 @@ export function PaymentStage({
               staff member taps.
             */}
             <p className="mt-5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              How is the customer paying?
+              {partPaid
+                ? `How is the customer paying the remaining ${money(balance)}?`
+                : 'How is the customer paying?'}
             </p>
 
             <div className="mt-2 grid grid-cols-3 gap-2">
@@ -363,9 +397,9 @@ export function PaymentStage({
                 className="rounded-lg border border-border px-3 py-3.5 text-sm font-semibold disabled:opacity-50"
                 onClick={() => void raiseQr()}
               >
-                UPI
+                UPI QR
                 <span className="block text-[10px] font-medium text-muted-foreground">
-                  {busy ? 'raising QR…' : 'tap to show QR'}
+                  {busy ? 'please wait…' : 'Razorpay'}
                 </span>
               </button>
               <button
@@ -386,7 +420,7 @@ export function PaymentStage({
               >
                 Split
                 <span className="block text-[10px] font-medium text-muted-foreground">
-                  cash, then UPI
+                  cash + another way
                 </span>
               </button>
             </div>
@@ -395,7 +429,7 @@ export function PaymentStage({
               UPI taken on the shop's own devices. These don't report back to
               the system, so staff confirm each with the UPI reference — which
               then prints on the receipt. Usable for the balance of a split sale
-              too: close the QR after the cash leg and tap one of these.
+              too: after the cash, staff choose any of these for the rest.
             */}
             <div className="mt-2 grid grid-cols-2 gap-2">
               <button
@@ -435,6 +469,22 @@ export function PaymentStage({
                 </span>
               </button>
             )}
+
+            <button
+              type="button"
+              disabled={busy || !state}
+              className="mt-2 w-full rounded-lg border border-border px-3 py-2.5 text-sm font-semibold disabled:opacity-50"
+              onClick={() => (partPaid || isBooking ? onSetAside() : setDialog('hold'))}
+            >
+              {partPaid || isBooking ? 'Set aside · serve next customer' : 'Hold bill · serve next customer'}
+              <span className="block text-[10px] font-medium text-muted-foreground">
+                {isBooking
+                  ? 'stays in Bookings'
+                  : partPaid
+                    ? 'collect the balance later from Held bills'
+                    : 'add more pieces later from Held bills'}
+              </span>
+            </button>
 
             <div className="mt-2 flex gap-2">
               <button
@@ -499,6 +549,19 @@ export function PaymentStage({
         />
       )}
 
+      {dialog === 'hold' && (
+        <HoldBillDialog
+          defaultLabel={customerName}
+          warning={
+            manualOff > 0
+              ? 'The manual discount on this sale is not kept. Enter it again when the bill is opened.'
+              : undefined
+          }
+          onClose={() => setDialog('none')}
+          onHold={holdSale}
+        />
+      )}
+
       {dialog === 'discount' && (
         <DiscountDialog
           orderId={order.order_id}
@@ -533,12 +596,11 @@ export function PaymentStage({
           balanceDue={balance}
           split={dialog === 'split'}
           onClose={() => setDialog('none')}
-          onTaken={async (result) => {
-            const wasSplit = dialog === 'split';
+          onTaken={async () => {
             setDialog('none');
+            // Split: the cash is in. The screen now asks how the rest is paid —
+            // nothing is chosen for the customer.
             await refresh();
-            // Split: the cash leg is in, so raise the QR for exactly what's left.
-            if (wasSplit && Number(result.balance_due) > 0) await raiseQr();
           }}
         />
       )}

@@ -428,3 +428,53 @@ class POSBooking(models.Model):
 
     def __str__(self):
         return f"Booking {self.order.order_number} — due {self.due_date}"
+
+
+# ─────────────────────────────────────────────────────────────
+#  Held bills
+# ─────────────────────────────────────────────────────────────
+
+class POSHeldBill(models.Model):
+    """
+    A cart put aside while the customer keeps shopping, so the till can serve
+    someone else.
+
+    Not an order: nothing is reserved, priced or numbered. ``data`` is the cart
+    as the till had it (ids, quantities, delivery choice, customer); opening it
+    re-reads today's prices and stock, and the sale is checked and priced by the
+    server when it is created, exactly like any other cart.
+
+    Kept on the server so a bill held on the phone can be opened on the laptop.
+    The id comes from the till, so a retried request can't hold a bill twice.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    label = models.CharField(max_length=80, blank=True)
+    data = models.JSONField(default=dict)
+    item_count = models.PositiveIntegerField(default=0)
+    # What the till showed when it was held. For the list only, never charged.
+    subtotal = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    terminal = models.ForeignKey(
+        POSTerminal, null=True, blank=True, on_delete=models.SET_NULL, related_name="held_bills",
+    )
+    created_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    # Opened again, or thrown away. Either way it leaves the list.
+    closed_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    closed_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    was_discarded = models.BooleanField(default=False)
+    # Which open request took it, so a retry by the same till succeeds.
+    claim_key = models.UUIDField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = _("POS held bill")
+        verbose_name_plural = _("POS held bills")
+        ordering = ["created_at"]
+
+    def __str__(self):
+        return f"Held bill {self.label or self.id}"

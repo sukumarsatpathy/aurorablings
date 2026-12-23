@@ -1,7 +1,7 @@
 from django.contrib import admin
 
 from apps.pos.models import (
-    POSCashMovement, POSExpense, POSQuickItem, POSQuickSaleLine, POSShift, POSTerminal,
+    POSCashMovement, POSExpense, POSHeldBill, POSQuickItem, POSQuickSaleLine, POSShift, POSTerminal,
 )
 
 
@@ -44,3 +44,13 @@ class POSExpenseAdmin(admin.ModelAdmin):
     list_filter = ("payment_mode",)
     search_fields = ("remarks", "upi_reference")
     readonly_fields = ("cash_movement", "void_movement", "created_at", "voided_at", "voided_by")
+
+
+@admin.register(POSHeldBill)
+class POSHeldBillAdmin(admin.ModelAdmin):
+    list_display = ("label", "item_count", "subtotal", "terminal", "created_by", "created_at", "closed_at", "was_discarded")
+    list_filter = ("was_discarded", "terminal")
+    readonly_fields = [f.name for f in POSHeldBill._meta.fields]
+
+    def has_add_permission(self, request):
+        return False

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { CartPanel } from '@/components/pos/CartPanel';
@@ -20,14 +20,22 @@ import { CustomerPanel, type CounterCustomer } from '@/components/pos/CustomerPa
 import { ShiftGate } from '@/components/pos/ShiftGate';
 import { HamperTill } from '@/components/pos/HamperTill';
 import { BookingsDialog } from '@/components/pos/BookingsDialog';
+import { HeldBillsDialog } from '@/components/pos/HeldBillsDialog';
+import { HoldBillDialog } from '@/components/pos/HoldBillDialog';
 import { LineEditDialog } from '@/components/pos/LineEditDialog';
 import { PrinterDialog } from '@/components/pos/PrinterDialog';
 import { useBranding } from '@/hooks/useBranding';
 import { CHOOSE_PRINTER_EVENT, getPrinter, nativePrintAvailable } from '@/lib/receipt/nativePrinter';
 import { scanBeep, useBarcodeScanner } from '@/hooks/useBarcodeScanner';
-import { usePosCart } from '@/hooks/usePosCart';
+import { newKey, prepareCart, usePosCart } from '@/hooks/usePosCart';
 import { usePosShift } from '@/hooks/usePosShift';
-import posService, { quickItemToRow, type CatalogueRow, type PosOrder } from '@/services/api/pos';
+import posService, {
+  quickItemToRow,
+  type CatalogueRow,
+  type HeldBill,
+  type HeldBillData,
+  type PosOrder,
+} from '@/services/api/pos';
 import hamperService, { type HamperTemplate } from '@/services/api/hampers';
 import settingsService from '@/services/api/settings';
 
@@ -84,6 +92,10 @@ export function PosPage() {
   const [expensesOpen, setExpensesOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
   const [bookingsOpen, setBookingsOpen] = useState(false);
+  // Bills put aside while another customer is served; shared by every till.
+  const [heldOpen, setHeldOpen] = useState(false);
+  const [holding, setHolding] = useState(false);
+  const [heldCount, setHeldCount] = useState(0);
   // Android app: this phone's receipt printer (Bluetooth / Wi-Fi). Opened from
   // the header, or by a print that has no printer chosen yet.
   const canPrintDirect = nativePrintAvailable();
@@ -381,6 +393,122 @@ export function PosPage() {
     }
   };
 
+  const shiftOpen = Boolean(shift);
+  const refreshHeld = useCallback(async () => {
+    try {
+      setHeldCount((await posService.heldBills()).length);
+    } catch {
+      // The count is a convenience; the list itself reports errors.
+    }
+  }, []);
+  useEffect(() => {
+    if (!shiftOpen) return;
+    // Another till may hold or open a bill, so look again now and then.
+    const check = () => {
+      if (document.visibilityState === 'visible') void refreshHeld();
+    };
+    check();
+    const timer = window.setInterval(check, 30000);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [shiftOpen, refreshHeld]);
+
+  // The same bill keeps its id until it is saved, so tapping again after a
+  // dropped connection can't hold it twice. A changed bill gets a new id: the
+  // server ignores a repeat, and must never ignore the change. Same for opening.
+  const pendingHold = useRef({ id: '', content: '' });
+  const claimKeys = useRef<Record<string, string>>({});
+
+  /** Empty the till for the next customer. */
+  const resetTill = () => {
+    setOrder(null);
+    setCustomer(null);
+    resetDelivery();
+    cart.clear();
+    setActiveHamperKey(null);
+    setEditingVariantId(null);
+    setOrderError('');
+    setMobileView('products');
+  };
+
+  /** Save lines as a held bill, with this sale's customer and delivery choice. */
+  const saveHeld = async (
+    label: string,
+    lines: HeldBillData['lines'],
+    hampers: HeldBillData['hampers'],
+    subtotal: number,
+  ) => {
+    const bill = {
+      label: (label || customer?.name || customer?.phone || '').slice(0, 80),
+      subtotal: subtotal.toFixed(2),
+      terminal: terminalId || null,
+      data: {
+        lines,
+        hampers,
+        customer,
+        fulfilment,
+        address: fulfilment === 'ship' ? courierAddress : null,
+      },
+    };
+    const content = JSON.stringify(bill);
+    if (pendingHold.current.content !== content) pendingHold.current = { id: newKey(), content };
+    await posService.holdBill({ id: pendingHold.current.id, ...bill });
+    pendingHold.current = { id: '', content: '' };
+  };
+
+  const holdCart = async (label: string) => {
+    await saveHeld(label, cart.lines, cart.hamperLines, cart.indicativeSubtotal);
+    resetTill();
+    setHolding(false);
+    setScanNotice({ kind: 'ok', text: 'Bill held. Open it again from Held bills.', at: Date.now() });
+    void refreshHeld();
+  };
+
+  const openHeld = async (bill: HeldBill) => {
+    // Read everything first: if this fails, nothing has moved.
+    const prepared = await prepareCart(bill.data.lines, bill.data.hampers);
+    if (cart.itemCount) {
+      await saveHeld('', cart.lines, cart.hamperLines, cart.indicativeSubtotal);
+      resetTill();
+    }
+    claimKeys.current[bill.id] = claimKeys.current[bill.id] || newKey();
+    await posService.openHeldBill(bill.id, claimKeys.current[bill.id]);
+    resetTill();
+    cart.load(prepared);
+    setCustomer(bill.data.customer);
+    setFulfilment(bill.data.fulfilment);
+    setCourierAddress(bill.data.address || EMPTY_ADDRESS);
+    setMobileView('cart');
+    setHeldOpen(false);
+  };
+
+  /** Put an existing order back on the payment screen (a part-paid sale). */
+  const openPartPaid = async (orderId: string) => {
+    const state = await posService.paymentState(orderId);
+    if (cart.itemCount) await saveHeld('', cart.lines, cart.hamperLines, cart.indicativeSubtotal);
+    resetTill();
+    setOrder({
+      order_id: orderId,
+      order_number: state.order_number,
+      subtotal: state.subtotal,
+      discount_amount: state.discount_amount,
+      grand_total: state.grand_total,
+      fulfilment_type: state.fulfilment_type || 'carry_away',
+    });
+    if (state.contact_phone || state.contact_name) {
+      setCustomer({
+        name: state.contact_name,
+        phone: state.contact_phone,
+        email: state.contact_email,
+        createAccount: Boolean(state.contact_email),
+      });
+    }
+    setHeldOpen(false);
+  };
+
   if (loading || resuming || cart.restoring) {
     return <p className="p-10 text-center text-sm text-muted-foreground">Loading counter…</p>;
   }
@@ -444,6 +572,14 @@ export function PosPage() {
           */}
           <button
             type="button"
+            onClick={() => setHeldOpen(true)}
+            title="Bills put aside while you serve someone else"
+            className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold ${heldCount ? 'border-amber-400 bg-amber-50 text-amber-800' : 'border-border text-foreground'}`}
+          >
+            Held bills{heldCount ? ` (${heldCount})` : ''}
+          </button>
+          <button
+            type="button"
             onClick={() => setOrdersOpen(true)}
             title="Today's sales — reprint a receipt or open the invoice"
             className="rounded-md border border-border px-2.5 py-1 text-[11px] font-semibold text-foreground"
@@ -487,6 +623,28 @@ export function PosPage() {
           </button>
         </span>
       </header>
+
+      {heldOpen && (
+        <HeldBillsDialog
+          onClose={() => setHeldOpen(false)}
+          cartInUse={!order && cart.itemCount > 0}
+          blockedReason={order ? 'Finish the sale on screen, or put it aside there, before opening another.' : ''}
+          onOpenBill={openHeld}
+          onOpenSale={(sale) => openPartPaid(sale.id)}
+          onChanged={() => {
+            void refreshHeld();
+            void refresh();
+          }}
+        />
+      )}
+
+      {holding && !order && (
+        <HoldBillDialog
+          defaultLabel={customer?.name}
+          onClose={() => setHolding(false)}
+          onHold={holdCart}
+        />
+      )}
 
       {ordersOpen && <PosOrdersDialog onClose={() => setOrdersOpen(false)} />}
 
@@ -588,6 +746,7 @@ export function PosPage() {
       {closingShift && (
         <CloseShiftDialog
           shiftId={shift.id}
+          heldBills={heldCount}
           onCancel={() => setClosingShift(false)}
           onClosed={() => {
             setClosingShift(false);
@@ -612,6 +771,33 @@ export function PosPage() {
             order={order}
             shiftId={shift.id}
             customerPhone={customer?.phone}
+            customerName={customer?.name}
+            onHold={async (label, lines, hampers, subtotal) => {
+              const keep = hampers.flatMap((h) =>
+                h.template_id ? [{ template_id: h.template_id, gift_message: h.gift_message, items: h.items }] : [],
+              );
+              try {
+                await saveHeld(label, lines, keep, subtotal);
+              } catch {
+                // The order is already cancelled: put its pieces back on the
+                // till rather than lose them.
+                setOrder(null);
+                void cart.replaceFromLines(lines, hampers);
+                setOrderError('The bill could not be held, so it is back in the cart. Tap Hold bill to try again.');
+                setMobileView('cart');
+                void refresh();
+                return;
+              }
+              resetTill();
+              setScanNotice({ kind: 'ok', text: 'Bill held. Open it again from Held bills.', at: Date.now() });
+              void refreshHeld();
+              void refresh();
+            }}
+            onSetAside={() => {
+              resetTill();
+              setScanNotice({ kind: 'ok', text: 'Sale set aside. The balance is still to be collected.', at: Date.now() });
+              void refresh();
+            }}
             onFinished={() => {
               setOrder(null);
               setCustomer(null);
@@ -703,6 +889,7 @@ export function PosPage() {
           onRemove={cart.remove}
           onEdit={setEditingVariantId}
           onCreateOrder={() => void createSale()}
+          onHold={() => setHolding(true)}
           error={orderError}
           hasHampers={cart.hampers.length > 0}
           blockReason={

@@ -228,6 +228,58 @@ export const PRICE_REASONS = [
 /** How far below the list price staff may go without an admin (server enforces). */
 export const STAFF_PRICE_CEILING_PCT = 10;
 
+/** A cart put aside: ids, quantities and choices. Prices and stock are re-read on opening. */
+export interface HeldBillData {
+  lines: CartLine[];
+  hampers: PosHamperLine[];
+  customer: {
+    id?: string;
+    name: string;
+    phone: string;
+    email: string;
+    createAccount: boolean;
+    existing?: boolean;
+    orders?: number;
+    dateOfBirth?: string;
+    anniversaryDate?: string;
+  } | null;
+  fulfilment: 'carry_away' | 'ship' | 'pickup';
+  address: {
+    full_name: string;
+    phone: string;
+    line1: string;
+    line2: string;
+    city: string;
+    state: string;
+    pincode: string;
+  } | null;
+}
+
+export interface HeldBill {
+  id: string;
+  label: string;
+  data: HeldBillData;
+  item_count: number;
+  /** What the till showed when it was held; not a price promise. */
+  subtotal: string;
+  terminal: string;
+  held_by: string;
+  created_at: string;
+}
+
+/** A counter sale holding money with a balance still to collect (not a booking). */
+export interface PartPaidSale {
+  id: string;
+  order_number: string;
+  grand_total: string;
+  amount_paid: string;
+  balance_due: string;
+  terminal: string | null;
+  contact_name: string;
+  contact_phone: string;
+  created_at: string;
+}
+
 export interface PosOrder {
   order_id: string;
   order_number: string;
@@ -565,8 +617,36 @@ const posService = {
     return data as PosBooking;
   },
 
-  partPaidOrders: async () => {
+  partPaidOrders: async (): Promise<PartPaidSale[]> => {
     const { data } = await apiClient.get('/v1/pos/orders/part-paid/');
+    return data;
+  },
+
+  // ── Held bills ──────────────────────────────────────────
+  heldBills: async (): Promise<HeldBill[]> => {
+    const { data } = await apiClient.get('/v1/pos/held-bills/');
+    return data;
+  },
+
+  holdBill: async (payload: {
+    id: string;
+    label: string;
+    subtotal: string;
+    terminal?: string | null;
+    data: HeldBillData;
+  }): Promise<HeldBill> => {
+    const { data } = await apiClient.post('/v1/pos/held-bills/', payload);
+    return data;
+  },
+
+  /** Takes the bill off the list for this till; 409 if another till got it first. */
+  openHeldBill: async (id: string, claimKey: string): Promise<HeldBill> => {
+    const { data } = await apiClient.post(`/v1/pos/held-bills/${id}/open/`, { claim_key: claimKey });
+    return data;
+  },
+
+  discardHeldBill: async (id: string): Promise<HeldBill> => {
+    const { data } = await apiClient.post(`/v1/pos/held-bills/${id}/discard/`, {});
     return data;
   },
 
