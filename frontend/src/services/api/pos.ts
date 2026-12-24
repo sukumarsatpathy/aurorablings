@@ -255,6 +255,8 @@ export interface HeldBillData {
     state: string;
     pincode: string;
   } | null;
+  /** Absent on bills held before whole-bill discounts moved to the cart. */
+  bill_discount?: BillDiscount | null;
 }
 
 export interface HeldBill {
@@ -379,10 +381,44 @@ export interface UpiCollection {
   requires_confirmation?: boolean;
 }
 
+/** What was bought on a phone number, whether or not it has an account. */
+export interface CustomerHistorySummary {
+  key: string;
+  name: string;
+  email: string;
+  orders: number;
+  spent: string;
+  last_order: string | null;
+}
+
+/** Someone who has bought here: an account, or just a phone number on past sales. */
+export interface PosCustomer extends CustomerHistorySummary {
+  other_names: string[];
+  phone: string;
+  account_id: string | null;
+  date_of_birth: string | null;
+  anniversary_date: string | null;
+}
+
+/** A discount on the whole bill, chosen in the cart. */
+export interface BillDiscount {
+  percent?: string;
+  amount?: string;
+  reason: string;
+}
+
+/** A manager's login for a discount past the staff limit. Never stored. */
+export interface DiscountApproval {
+  approver_email: string;
+  approver_password: string;
+}
+
 export interface CustomerLookup {
   found: boolean;
   conflict: boolean;
   reason: string;
+  /** Absent from older servers. */
+  history?: CustomerHistorySummary;
   customer?: {
     id: string;
     name: string;
@@ -399,6 +435,33 @@ const posService = {
   /** Phone is the identity at a counter, so this runs before anything else. */
   lookupCustomer: async (phone: string): Promise<CustomerLookup> => {
     const { data } = await apiClient.get('/v1/pos/customers/lookup/', { params: { phone } });
+    return data;
+  },
+
+  /** People by any part of a phone number, a name or an email. */
+  searchCustomers: async (q: string): Promise<{ results: PosCustomer[]; has_more: boolean }> => {
+    const { data } = await apiClient.get('/v1/pos/customers/search/', { params: { q } });
+    return data;
+  },
+
+  /** One person and everything they bought, newest first. */
+  customerHistory: async (
+    key: string,
+    offset = 0,
+  ): Promise<{ customer: PosCustomer; results: PosPurchase[]; has_more: boolean }> => {
+    const { data } = await apiClient.get('/v1/pos/customers/history/', { params: { key, offset } });
+    return data;
+  },
+
+  /** Categories with something to sell, for the till's filter. */
+  categories: async (): Promise<Array<{ id: string; name: string }>> => {
+    const { data } = await apiClient.get('/v1/pos/categories/');
+    return data;
+  },
+
+  /** Checks a manager's login. The sale checks it again. */
+  checkApproval: async (approval: DiscountApproval): Promise<{ approved_by: string }> => {
+    const { data } = await apiClient.post('/v1/pos/discount-approval/', approval);
     return data;
   },
 
@@ -481,8 +544,11 @@ const posService = {
   },
 
   // ── Selling ─────────────────────────────────────────────
-  catalogue: async (q: string): Promise<CatalogueRow[]> => {
-    const { data } = await apiClient.get('/v1/pos/catalogue/', { params: { q } });
+  catalogue: async (
+    q: string,
+    page: { category?: string; limit?: number; offset?: number } = {},
+  ): Promise<CatalogueRow[]> => {
+    const { data } = await apiClient.get('/v1/pos/catalogue/', { params: { q, ...page } });
     return data;
   },
 
@@ -546,22 +612,11 @@ const posService = {
     create_account?: boolean;
     fulfilment_type?: 'carry_away' | 'ship' | 'pickup';
     shipping_address?: Record<string, unknown>;
+    bill_discount?: BillDiscount;
+    approver_email?: string;
+    approver_password?: string;
   }): Promise<PosOrder> => {
     const { data } = await apiClient.post('/v1/pos/orders/', payload);
-    return data;
-  },
-
-  applyDiscount: async (
-    orderId: string,
-    payload: {
-      percent?: string;
-      amount?: string;
-      reason: string;
-      approver_email?: string;
-      approver_password?: string;
-    },
-  ) => {
-    const { data } = await apiClient.post(`/v1/pos/orders/${orderId}/discount/`, payload);
     return data;
   },
 
@@ -949,6 +1004,11 @@ export interface PosSaleRow {
   printable: boolean;
   /** Signed, relative link to the A4 invoice PDF. */
   invoice_url: string;
+}
+
+/** A past sale with what was in it. */
+export interface PosPurchase extends PosSaleRow {
+  items: Array<{ name: string; variant: string; quantity: number; image: string | null }>;
 }
 
 export interface PosSalesFilters {

@@ -17,6 +17,10 @@ urlpatterns = [
     path("shifts/<uuid:shift_id>/cash-tender/",   views.CashTenderView.as_view(),   name="cash-tender"),
     path("shifts/<uuid:shift_id>/upi-tender/",    views.UpiTenderView.as_view(),    name="upi-tender"),
 
+    path("customers/search/",             views.CustomerSearchView.as_view(),    name="customer-search"),
+    path("customers/history/",            views.CustomerHistoryView.as_view(),   name="customer-history"),
+    path("categories/",                   views.POSCategoryListView.as_view(),   name="categories"),
+    path("discount-approval/",            views.DiscountApprovalView.as_view(),  name="discount-approval"),
     path("customers/lookup/",             views.CustomerLookupView.as_view(),    name="customer-lookup"),
     path("customers/<uuid:user_id>/occasions/",
                                           views.CustomerOccasionsView.as_view(), name="customer-occasions"),

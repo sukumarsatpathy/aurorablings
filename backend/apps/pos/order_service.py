@@ -188,7 +188,7 @@ def _check_overrides(overrides: dict, *, staff, coupon_code: str = "") -> dict:
             pct = ((list_price - price) / list_price * Decimal("100")).quantize(Decimal("0.01"))
             if pct > ceiling and not is_admin:
                 raise POSOrderError(
-                    f"{name}: {pct}% off is over the {ceiling}% staff limit. An admin must set this price."
+                    f"{name}: {pct}% off is over the {ceiling}% staff limit. A manager must approve it."
                 )
         checked[vid] = {**data, "list_price": list_price}
     if checked and (coupon_code or "").strip():
@@ -196,7 +196,7 @@ def _check_overrides(overrides: dict, *, staff, coupon_code: str = "") -> dict:
     return checked
 
 
-def _apply_overrides_to_order(order: Order, overrides: dict, *, staff) -> None:
+def _apply_overrides_to_order(order: Order, overrides: dict, *, staff, approved_by=None) -> None:
     """Set the overridden lines' prices, note them on the line, and re-total the sale."""
     from apps.pos import quick_items
 
@@ -215,6 +215,8 @@ def _apply_overrides_to_order(order: Order, overrides: dict, *, staff) -> None:
             "reason": data["reason"],
             "by": getattr(staff, "email", "") or "",
         }
+        if approved_by is not None and approved_by != staff:
+            snapshot["price_override"]["approved_by"] = approved_by.email
         item.product_snapshot = snapshot
         item.save(update_fields=["unit_price", "line_total", "product_snapshot"])
         changed = True
@@ -496,6 +498,7 @@ def create_pos_order(
     shift: POSShift,
     hampers: list[dict] | None = None,
     staff,
+    approved_by=None,
     contact_name: str = "",
     contact_phone: str = "",
     contact_email: str = "",
@@ -520,7 +523,8 @@ def create_pos_order(
     if not items and not hampers:
         raise POSOrderError("A sale needs at least one item.")
     items, overrides = _extract_overrides(items)
-    overrides = _check_overrides(overrides, staff=staff, coupon_code=coupon_code)
+    # A manager who approved at the till counts as the admin for these prices.
+    overrides = _check_overrides(overrides, staff=approved_by or staff, coupon_code=coupon_code)
 
     if fulfilment_type not in (FulfilmentType.CARRY_AWAY, FulfilmentType.SHIP, FulfilmentType.PICKUP):
         raise POSOrderError("Choose carried away, ship, or collect later.")
@@ -579,7 +583,7 @@ def create_pos_order(
         )
 
     if overrides:
-        _apply_overrides_to_order(order, overrides, staff=staff)
+        _apply_overrides_to_order(order, overrides, staff=staff, approved_by=approved_by)
 
     order.contact_name = (contact_name or "").strip()
     order.contact_phone = (contact_phone or "").strip()

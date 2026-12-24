@@ -14,8 +14,10 @@ interface Props {
   onCreateOrder: () => void;
   /** Put this bill aside and serve someone else. */
   onHold?: () => void;
-  /** Pick which items get a discount. */
+  /** Opens the discount window: some items, or the whole bill. */
   onDiscount?: () => void;
+  /** Taken off by a whole-bill discount; already out of the subtotal shown. */
+  billOff?: number;
   error?: string;
   /** Shown between the lines and the totals — the delivery choice lives here. */
   beforeTotals?: ReactNode;
@@ -51,6 +53,7 @@ export function CartPanel({
   onCreateOrder,
   onHold,
   onDiscount,
+  billOff = 0,
   error,
   beforeTotals,
   createLabel,
@@ -59,7 +62,7 @@ export function CartPanel({
   blockReason = '',
 }: Props) {
   const isEmpty = entries.length === 0 && !hasHampers;
-  const saved = entries.reduce((total, e) => total + entrySaving(e), 0);
+  const saved = entries.reduce((total, e) => total + entrySaving(e), 0) + billOff;
   return (
     <div className="flex h-full flex-col bg-muted/30">
       <div className="flex items-center justify-between border-b border-border p-4">
@@ -181,7 +184,7 @@ export function CartPanel({
         </div>
         {saved > 0 && (
           <p className="mt-1 text-xs font-semibold text-emerald-700">
-            Item discounts: {money(saved)} off, already taken from the subtotal
+            Discount: {money(saved)} off, already taken from the subtotal
           </p>
         )}
         <p className="mt-1 text-[11px] text-muted-foreground">
@@ -210,11 +213,11 @@ export function CartPanel({
           {onDiscount && (
             <button
               type="button"
-              disabled={entries.length === 0 || busy}
+              disabled={isEmpty || busy}
               onClick={onDiscount}
               className="flex-1 rounded-lg border border-border px-3 py-2 text-sm font-semibold disabled:opacity-50"
             >
-              Discount items
+              Discount
             </button>
           )}
           {onHold && (

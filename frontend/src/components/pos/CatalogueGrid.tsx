@@ -26,6 +26,9 @@ const LOOKS_LIKE_CODE = /^\d{6,}$/;
 /** A label barcode at the end of whatever was already in the box. */
 const TRAILING_BARCODE = /(\d{8})$/;
 
+/** Pieces fetched at a time. */
+const PAGE = 40;
+
 const money = (value: string | number) =>
   `₹${Number(value).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
 
@@ -39,6 +42,14 @@ const money = (value: string | number) =>
  */
 export function CatalogueGrid({ onAdd, inCart, onScanCode, onOpenCamera, onQuickAdd, refreshKey = 0 }: Props) {
   const [query, setQuery] = useState('');
+  /** '' = everything, 'quick' = pieces with no barcode, else a category id. */
+  const [category, setCategory] = useState('');
+  const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  // Which search the rows on screen belong to, so a slow "show more" from the
+  // previous one is dropped instead of being added to the wrong list.
+  const generation = useRef(0);
   const [rows, setRows] = useState<CatalogueRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -60,7 +71,15 @@ export function CatalogueGrid({ onAdd, inCart, onScanCode, onOpenCamera, onQuick
   }, []);
 
   useEffect(() => {
+    posService
+      .categories()
+      .then(setCategories)
+      .catch(() => undefined); // no filter is better than no till
+  }, [refreshKey]);
+
+  useEffect(() => {
     let active = true;
+    generation.current += 1;
     // Debounced: a stall on 4G should not fire a request per keystroke.
     const timer = window.setTimeout(async () => {
       setLoading(true);
@@ -69,11 +88,14 @@ export function CatalogueGrid({ onAdd, inCart, onScanCode, onOpenCamera, onQuick
         // piece photographed a minute ago is easy to find again. Their failure
         // never hides the catalogue.
         const [results, quick] = await Promise.all([
-          posService.catalogue(query),
-          quickItemService.search(query).catch(() => []),
+          category === 'quick'
+            ? Promise.resolve<CatalogueRow[]>([])
+            : posService.catalogue(query, { category: category || undefined, limit: PAGE }),
+          category === '' || category === 'quick' ? quickItemService.search(query).catch(() => []) : Promise.resolve([]),
         ]);
         if (active) {
           setRows([...quick.map(quickItemToRow), ...results]);
+          setHasMore(results.length === PAGE);
           setError('');
         }
       } catch {
@@ -87,7 +109,32 @@ export function CatalogueGrid({ onAdd, inCart, onScanCode, onOpenCamera, onQuick
       active = false;
       window.clearTimeout(timer);
     };
-  }, [query, refreshKey]);
+  }, [query, category, refreshKey]);
+
+  const showMore = async () => {
+    const mine = generation.current;
+    setLoadingMore(true);
+    try {
+      const next = await posService.catalogue(query, {
+        category: category || undefined,
+        limit: PAGE,
+        offset: rows.filter((r) => !r.quick_item_id).length,
+      });
+      if (mine !== generation.current) return;
+      setRows((current) => {
+        const have = new Set(current.map((r) => r.variant_id));
+        return [...current, ...next.filter((r) => !have.has(r.variant_id))];
+      });
+      setHasMore(next.length === PAGE);
+      setError('');
+    } catch {
+      if (mine === generation.current) setError('Could not load more — check the connection.');
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const chosen = category === 'quick' ? 'Quick items' : categories.find((c) => c.id === category)?.name;
 
   const empty = useMemo(() => !loading && rows.length === 0, [loading, rows]);
 
@@ -152,6 +199,24 @@ export function CatalogueGrid({ onAdd, inCart, onScanCode, onOpenCamera, onQuick
           </button>
         )}
       </div>
+
+      {categories.length > 0 && (
+        <div role="group" aria-label="Category" className="flex shrink-0 gap-2 overflow-x-auto border-b border-border px-3 py-2 md:px-4">
+          {[{ id: '', name: 'All' }, ...categories, { id: 'quick', name: 'Quick items' }].map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              aria-pressed={category === c.id}
+              onClick={() => setCategory(c.id)}
+              className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-semibold ${
+                category === c.id ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card text-foreground'
+              }`}
+            >
+              {c.name}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-3 overflow-y-auto p-3 md:p-4">
         {rows.map((row) => {
@@ -253,7 +318,14 @@ export function CatalogueGrid({ onAdd, inCart, onScanCode, onOpenCamera, onQuick
         )}
         {empty && (
           <div className="col-span-full p-10 text-center text-sm text-muted-foreground">
-            <p>{query ? `Nothing matches “${query}”.` : 'No active products found.'}</p>
+            <p>
+              {query ? `Nothing matches “${query}”${chosen ? ` in ${chosen}` : ''}.` : chosen ? `Nothing in ${chosen}.` : 'No active products found.'}
+            </p>
+            {category && (
+              <button type="button" onClick={() => setCategory('')} className="mt-2 font-semibold text-foreground underline">
+                Look in all categories
+              </button>
+            )}
             {onQuickAdd && (
               <button
                 type="button"
@@ -263,6 +335,18 @@ export function CatalogueGrid({ onAdd, inCart, onScanCode, onOpenCamera, onQuick
                 + Quick add an item without barcode
               </button>
             )}
+          </div>
+        )}
+        {hasMore && !loading && rows.length > 0 && (
+          <div className="col-span-full py-2 text-center">
+            <button
+              type="button"
+              disabled={loadingMore}
+              onClick={() => void showMore()}
+              className="rounded-lg border border-border bg-card px-5 py-2.5 text-sm font-semibold hover:border-primary disabled:opacity-50"
+            >
+              {loadingMore ? 'Loading…' : 'Show more'}
+            </button>
           </div>
         )}
         {error && <p className="col-span-full p-4 text-center text-sm text-destructive">{error}</p>}

@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Modal, ModalContent, ModalFooter, ModalHeader, ModalTitle } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
+import { IDLE_LIMIT_MS, isAdminSession, markActive } from '@/lib/session';
 
-const DEFAULT_SESSION_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes inactivity
 const DEFAULT_WARNING_MS = 2 * 60 * 1000; // show modal 2 minutes before logout
 const SESSION_TIMEOUT_EVENT = 'aurora:session-timeout-update';
 const SESSION_TIMEOUT_EXTEND_EVENT = 'aurora:session-timeout-extend';
@@ -30,10 +30,7 @@ export const SessionTimeoutManager: React.FC<SessionTimeoutManagerProps> = ({ pr
   const navigate = useNavigate();
   const location = useLocation();
 
-  const sessionTimeoutMs = useMemo(
-    () => readMs(import.meta.env.VITE_SESSION_TIMEOUT_MS, DEFAULT_SESSION_TIMEOUT_MS),
-    []
-  );
+  const sessionTimeoutMs = IDLE_LIMIT_MS;
   const warningMs = useMemo(
     () => Math.min(readMs(import.meta.env.VITE_SESSION_WARNING_MS, DEFAULT_WARNING_MS), sessionTimeoutMs - 5000),
     [sessionTimeoutMs]
@@ -95,6 +92,9 @@ export const SessionTimeoutManager: React.FC<SessionTimeoutManagerProps> = ({ pr
     }
 
     setWarningOpen(false);
+    // An admin stays signed in until they log out.
+    if (isAdminSession()) return;
+
     setSecondsLeft(Math.ceil(sessionTimeoutMs / 1000));
 
     logoutAtRef.current = Date.now() + sessionTimeoutMs;
@@ -120,6 +120,7 @@ export const SessionTimeoutManager: React.FC<SessionTimeoutManagerProps> = ({ pr
   }, [clearAllTimers, forceLogout, isAuthenticated, location.pathname, sessionTimeoutMs, startWarningCountdown, warningMs]);
 
   const handleStayLoggedIn = useCallback(() => {
+    markActive();
     scheduleSession();
   }, [scheduleSession]);
 
@@ -138,6 +139,7 @@ export const SessionTimeoutManager: React.FC<SessionTimeoutManagerProps> = ({ pr
     }
 
     const onActivity = () => {
+      markActive();
       scheduleSession();
     };
 

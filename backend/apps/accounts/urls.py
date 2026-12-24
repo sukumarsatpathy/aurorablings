@@ -2,6 +2,7 @@ from django.urls import path
 from rest_framework_simplejwt.views import TokenRefreshView
 
 from . import views
+from .tokens import SessionRefreshSerializer
 
 app_name = "accounts"
 
@@ -13,7 +14,7 @@ urlpatterns = [
     path("login/otp/verify/",  views.LoginOTPVerifyView.as_view(),     name="login-otp-verify"),
     path("checkout/otp/request/", views.CheckoutOTPRequestView.as_view(), name="checkout-otp-request"),
     path("logout/",          views.LogoutView.as_view(),               name="logout"),
-    path("token/refresh/",   TokenRefreshView.as_view(),               name="token-refresh"),
+    path("token/refresh/",   TokenRefreshView.as_view(serializer_class=SessionRefreshSerializer),               name="token-refresh"),
 
     # ── Password ──────────────────────────────────────────────
     path("password/reset/",          views.PasswordResetRequestView.as_view(), name="password-reset-request"),

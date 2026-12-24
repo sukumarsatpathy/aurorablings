@@ -94,7 +94,7 @@ export function LineEditDialog({ entry, isAdmin, unitsInCart, onClose, onSetPric
     if (blocked) return setError('This product is marked No discount. Only an admin can lower its price.');
     if (overLimit) {
       return setError(
-        `${offPct.toFixed(1)}% off is over the ${STAFF_PRICE_CEILING_PCT}% staff limit. An admin must set this price, or use Manual discount with approval at payment.`,
+        `${offPct.toFixed(1)}% off is over the ${STAFF_PRICE_CEILING_PCT}% staff limit. Use Discount in the cart, where a manager can approve it.`,
       );
     }
     onSetPrice({ price: priceValue.toFixed(2), reason });

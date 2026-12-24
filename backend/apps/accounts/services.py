@@ -718,9 +718,9 @@ def unlock_user_account(*, user: User, changed_by=None, request=None) -> User:
 # ─────────────────────────────────────────────────────────────
 
 def _issue_tokens(user: User) -> dict:
-    refresh = RefreshToken.for_user(user)
-    refresh["email"] = user.email
-    refresh["role"]  = user.role
+    from .tokens import new_refresh_token
+
+    refresh = new_refresh_token(user)
     return {
         "access":  str(refresh.access_token),
         "refresh": str(refresh),

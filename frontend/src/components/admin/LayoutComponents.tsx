@@ -12,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/DropdownMenu';
 import profileService, { type AddressData, type ProfileData } from '@/services/api/profile';
+import { isAdminSession } from '@/lib/session';
 import notifyService, { type ContactQueryItem } from '@/services/api/notify';
 import { useBranding } from '@/hooks/useBranding';
 import { useAddressAutoFill } from '@/hooks/useAddressAutoFill';
@@ -572,7 +573,7 @@ export const Topbar: React.FC = () => {
               : 'border-primary/30 bg-primary/5 text-primary'
           )}
         >
-          Auto logout in {timerLabel}
+          {isAdminSession() ? 'Stays logged in' : `Auto logout in ${timerLabel}`}
         </div>
         {sessionInfo.warningOpen ? (
           <>

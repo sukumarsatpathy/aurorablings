@@ -4,6 +4,7 @@ import posService, {
   QUICK_PREFIX,
   quickItemService,
   quickItemToRow,
+  type BillDiscount,
   type CartLine,
   type CatalogueRow,
   type PosHamperLine,
@@ -77,7 +78,8 @@ export const newKey = () =>
     : // Older tablets: still a proper UUID, because the server checks held-bill ids.
       'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16));
 
-const STORAGE_KEY = 'pos_cart_v1';
+export const CART_STORAGE_KEY = 'pos_cart_v1';
+const STORAGE_KEY = CART_STORAGE_KEY;
 /** A cart older than this is yesterday's, not an interrupted sale. */
 const MAX_AGE_MS = 4 * 60 * 60 * 1000;
 
@@ -87,6 +89,7 @@ interface Stored {
   lines: Array<{ variant_id: string; quantity: number; price?: string; price_reason?: string }>;
   /** Absent in carts saved before hampers existed. */
   hampers?: Array<{ template_id: string; gift_message: string; lines: Array<{ variant_id: string; quantity: number }> }>;
+  bill_discount?: BillDiscount | null;
 }
 
 /**
@@ -219,6 +222,8 @@ export function usePosCart() {
   const [hampers, setHampers] = useState<PosHamper[]>([]);
   const [restoring, setRestoring] = useState(true);
   const [restoreNote, setRestoreNote] = useState('');
+  /** A discount on the whole bill. Sent with the sale; the server works it out. */
+  const [billDiscount, setBillDiscount] = useState<BillDiscount | null>(null);
 
   // ── restore ───────────────────────────────────────────────
   useEffect(() => {
@@ -270,6 +275,7 @@ export function usePosCart() {
         }
 
         setEntries(rebuilt);
+        setBillDiscount(stored.bill_discount || null);
         if (dropped || reduced) {
           setRestoreNote(
             [
@@ -298,6 +304,8 @@ export function usePosCart() {
     try {
       if (!entries.length && !hampers.length) {
         sessionStorage.removeItem(STORAGE_KEY);
+        // An emptied cart is the next customer's: no discount carries over.
+        setBillDiscount(null);
         return;
       }
       const payload: Stored = {
@@ -312,12 +320,13 @@ export function usePosCart() {
           gift_message: h.giftMessage,
           lines: h.entries.map((e) => ({ variant_id: e.row.variant_id, quantity: e.quantity })),
         })),
+        bill_discount: billDiscount,
       };
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // A full or blocked store must never break a sale.
     }
-  }, [entries, hampers, restoring]);
+  }, [entries, hampers, billDiscount, restoring]);
 
   /** Units of each variant across loose lines AND every hamper — they share stock. */
   const unitsInCart = useMemo(() => {
@@ -404,7 +413,8 @@ export function usePosCart() {
   );
 
   /** Put a prepared held bill on the till. */
-  const load = useCallback((prepared: PreparedCart) => {
+  const load = useCallback((prepared: PreparedCart, discount: BillDiscount | null = null) => {
+    setBillDiscount(discount);
     setEntries(prepared.entries);
     setHampers(prepared.hampers);
     setRestoreNote(prepared.note);
@@ -552,6 +562,7 @@ export function usePosCart() {
   const clear = useCallback(() => {
     setEntries([]);
     setHampers([]);
+    setBillDiscount(null);
     setRestoreNote('');
     try {
       sessionStorage.removeItem(STORAGE_KEY);
@@ -578,6 +589,32 @@ export function usePosCart() {
       ),
     [entries, hampers],
   );
+
+  /**
+   * What a whole-bill discount is taken from: everything except lines that
+   * already have a lower price and products marked "No discount" — the server's
+   * rule, so the figure on screen is the one the customer pays.
+   */
+  const billBase = useMemo(
+    () =>
+      entries.reduce(
+        (total, e) => (entrySaving(e) > 0 || e.row.no_discount ? total : total + entryPrice(e) * e.quantity),
+        0,
+      ) +
+      hampers.reduce(
+        (total, h) =>
+          total +
+          Number(h.template.box.price) +
+          h.entries.reduce((n, e) => (e.row.no_discount ? n : n + Number(e.row.price) * e.quantity), 0),
+        0,
+      ),
+    [entries, hampers],
+  );
+  const billOff = useMemo(() => {
+    if (!billDiscount) return 0;
+    if (billDiscount.percent) return Math.round(billBase * Number(billDiscount.percent)) / 100;
+    return Math.min(billBase, Number(billDiscount.amount || 0));
+  }, [billBase, billDiscount]);
 
   /** Hampers as the server takes them. */
   const hamperLines = useMemo<PosHamperLine[]>(
@@ -623,6 +660,10 @@ export function usePosCart() {
     packLoose,
     itemCount,
     indicativeSubtotal,
+    billDiscount,
+    setBillDiscount,
+    billBase,
+    billOff,
     restoring,
     restoreNote,
     dismissRestoreNote: () => setRestoreNote(''),

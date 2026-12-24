@@ -415,6 +415,8 @@ export const ProductManagement: React.FC = () => {
     hexByOption?: Record<string, string>;
   }>>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  /** Category name; '' shows every category. */
+  const [categoryFilter, setCategoryFilter] = useState('');
   const [offerFilter, setOfferFilter] = useState<'all' | 'active' | 'none'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'Active' | 'Draft' | 'Deleted'>('all');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -1653,17 +1655,19 @@ export const ProductManagement: React.FC = () => {
           // grows a deleted row for every mistaken delete stops being useful.
           if (statusFilter === 'all' ? p.status === 'Deleted' : p.status !== statusFilter) return false;
 
+          if (categoryFilter && p.category !== categoryFilter) return false;
+
           if (offerFilter === 'active') return p.hasActiveOffer;
           if (offerFilter === 'none') return !p.hasActiveOffer;
           return true;
         }
       ),
-    [products, searchTerm, offerFilter, statusFilter]
+    [products, searchTerm, categoryFilter, offerFilter, statusFilter]
   );
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, offerFilter, statusFilter, rowsPerPage]);
+  }, [searchTerm, categoryFilter, offerFilter, statusFilter, rowsPerPage]);
 
   const totalPages = Math.max(1, Math.ceil(filteredProducts.length / rowsPerPage));
   const safePage = Math.min(currentPage, totalPages);
@@ -1829,6 +1833,23 @@ export const ProductManagement: React.FC = () => {
                   onChange={(e) => setSearchTerm(e.target.value)}
                 />
               </div>
+
+              <select
+                aria-label="Category"
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="h-10 max-w-full rounded-lg border border-border/60 bg-white px-3 text-sm font-medium shadow-sm"
+              >
+                <option value="">All categories</option>
+                {[...new Set(categories.map((c) => c.name))]
+                  .filter(Boolean)
+                  .sort((a, b) => a.localeCompare(b))
+                  .map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+              </select>
 
               <div className="flex items-center gap-2 bg-muted/30 p-1 rounded-lg border border-border/40">
                 <button

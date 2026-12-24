@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 
 import posService, { type CustomerLookup } from '@/services/api/pos';
 
+import { money } from './money';
+
 export interface CounterCustomer {
   name: string;
   phone: string;
@@ -20,6 +22,10 @@ export interface CounterCustomer {
 interface Props {
   value: CounterCustomer | null;
   onChange: (customer: CounterCustomer | null) => void;
+  /** Open the customer search. */
+  onFind: () => void;
+  /** Open one person's past purchases. */
+  onViewPurchases: (key: string) => void;
 }
 
 const EMPTY: CounterCustomer = {
@@ -41,7 +47,7 @@ const TODAY = new Date().toISOString().slice(0, 10);
  * server decides whether this is a returning customer — phone first. This panel
  * only collects.
  */
-export function CustomerPanel({ value, onChange }: Props) {
+export function CustomerPanel({ value, onChange, onFind, onViewPurchases }: Props) {
   // Always start collapsed.
   //
   // This panel is unmounted while the payment screen is up, so coming back from
@@ -95,11 +101,20 @@ export function CustomerPanel({ value, onChange }: Props) {
             dateOfBirth: draft.dateOfBirth || result.customer.date_of_birth || '',
             anniversaryDate: draft.anniversaryDate || result.customer.anniversary_date || '',
             existing: true,
-            orders: result.customer.orders,
+            orders: result.history?.orders ?? result.customer.orders,
             createAccount: false,
           });
         } else {
-          onChange({ ...draft, id: undefined, existing: false, orders: 0 });
+          // No account, but perhaps a regular: most counter customers give a
+          // number and no email, so their past sales are all there is.
+          const past = result.history?.orders ? result.history : null;
+          onChange({
+            ...draft,
+            id: undefined,
+            existing: false,
+            orders: past?.orders ?? 0,
+            name: draft.name || past?.name || '',
+          });
         }
       } catch {
         if (active) setLookup(null);
@@ -115,12 +130,30 @@ export function CustomerPanel({ value, onChange }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft.phone, open]);
 
+  // Purchases hang on the phone number, or on the account when there is no number.
+  const historyKey =
+    value && (value.orders ?? 0) > 0
+      ? value.phone.length === 10
+        ? `p:${value.phone}`
+        : value.id
+          ? `u:${value.id}`
+          : ''
+      : '';
+  const plural = (n: number) => `${n} past ${n === 1 ? 'order' : 'orders'}`;
+
   if (!open && !value) {
     return (
       <div className="flex items-center gap-3 border-b border-border bg-card px-4 py-2.5">
         <span className="flex-1 text-sm text-muted-foreground">
           No customer attached — the sale works fine without one
         </span>
+        <button
+          type="button"
+          className="rounded-md border border-border px-2.5 py-1.5 text-xs font-semibold"
+          onClick={onFind}
+        >
+          Find
+        </button>
         <button
           type="button"
           className="rounded-md border border-border px-2.5 py-1.5 text-xs font-semibold"
@@ -134,15 +167,17 @@ export function CustomerPanel({ value, onChange }: Props) {
 
   if (!open && value) {
     return (
-      <div className="flex items-center gap-3 border-b border-border bg-card px-4 py-2.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-card px-4 py-2.5">
         <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700">
           {value.existing
             ? `known · ${value.orders ?? 0} orders`
             : value.email && value.createAccount
               ? 'new account'
-              : 'contact only'}
+              : value.orders
+                ? plural(value.orders)
+                : 'contact only'}
         </span>
-        <span className="flex-1 truncate text-sm">
+        <span className="min-w-0 flex-1 basis-40 truncate text-sm">
           <strong>{value.name || 'Unnamed'}</strong>
           <span className="ml-2 font-mono text-[11px] text-muted-foreground">
             {value.phone}
@@ -156,6 +191,15 @@ export function CustomerPanel({ value, onChange }: Props) {
         >
           Edit
         </button>
+        {historyKey && (
+          <button
+            type="button"
+            className="rounded-md border border-border px-2.5 py-1.5 text-xs font-semibold"
+            onClick={() => onViewPurchases(historyKey)}
+          >
+            Purchases
+          </button>
+        )}
         {/* Detaching has to be reachable from here. Staff attach the wrong
             customer at a busy counter, and making them open the editor to find
             "Skip" is the kind of friction that ends with the wrong person's
@@ -216,7 +260,7 @@ export function CustomerPanel({ value, onChange }: Props) {
       {open && draft.phone.length === 10 && (
         <p
           className={
-            lookup?.found
+            lookup?.found || (lookup && !lookup.conflict && lookup.history?.orders)
               ? 'rounded-lg bg-emerald-500/10 px-3 py-2 text-sm text-emerald-800'
               : lookup?.conflict
                 ? 'rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-800'
@@ -226,12 +270,21 @@ export function CustomerPanel({ value, onChange }: Props) {
           {looking
             ? 'Checking…'
             : lookup?.found && lookup.customer
-              ? `Existing account — ${lookup.customer.name}, ${lookup.customer.orders} past ${
-                  lookup.customer.orders === 1 ? 'order' : 'orders'
-                }. This sale links to it; no new account, no welcome email.`
+              ? `Existing account — ${lookup.customer.name}, ${plural(lookup.history?.orders ?? lookup.customer.orders)}. This sale links to it; no new account, no welcome email.`
               : lookup?.conflict
                 ? `Needs a human: ${lookup.reason}. The sale still works — it just won't create an account.`
-                : 'No account on this number — new customer.'}
+                : lookup?.history?.orders
+                  ? `Bought here before — ${lookup.history.name}, ${plural(lookup.history.orders)}, ${money(lookup.history.spent)}. No account.`
+                  : 'No account on this number — new customer.'}
+          {!looking && Boolean(lookup?.history?.orders) && (
+            <button
+              type="button"
+              className="ml-2 font-semibold underline"
+              onClick={() => lookup?.history && onViewPurchases(lookup.history.key)}
+            >
+              See purchases
+            </button>
+          )}
         </p>
       )}
 

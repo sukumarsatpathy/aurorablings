@@ -5,7 +5,6 @@ import posService, { UPI_PROVIDER_NAMES, type PaymentState, type PosBooking, typ
 
 import { AdvanceDialog } from './AdvanceDialog';
 import { CashTenderDialog } from './CashTenderDialog';
-import { DiscountDialog } from './DiscountDialog';
 import { HoldBillDialog } from './HoldBillDialog';
 import { ManualUpiDialog } from './ManualUpiDialog';
 import { ReceiptPanel } from './ReceiptPanel';
@@ -43,6 +42,8 @@ interface Props {
     hampers: NonNullable<PaymentState['hampers']>,
     subtotal: number,
   ) => Promise<void>;
+  /** The bill's discount is still in the cart, so holding keeps it. */
+  keepsDiscount: boolean;
   /** Money already taken: leave the sale as it is and free the till. */
   onSetAside: () => void;
 }
@@ -65,10 +66,11 @@ export function PaymentStage({
   onBack,
   customerName,
   onHold,
+  keepsDiscount,
   onSetAside,
 }: Props) {
   const { state, refresh } = usePaymentPolling(order.order_id, true);
-  const [dialog, setDialog] = useState<'none' | 'cash' | 'split' | 'discount' | 'paytm' | 'phonepe' | 'advance' | 'hold'>('none');
+  const [dialog, setDialog] = useState<'none' | 'cash' | 'split' | 'paytm' | 'phonepe' | 'advance' | 'hold'>('none');
   // A QR raised for an advance: the sale is booked once that payment lands.
   const [pendingBooking, setPendingBooking] = useState<{ dueDate: string; note: string; paidBefore: number } | null>(null);
   // Booked in this visit: show the advance receipt and finish the sale on screen.
@@ -76,8 +78,8 @@ export function PaymentStage({
   const [collection, setCollection] = useState<Collection | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [total, setTotal] = useState(order.grand_total);
 
+  const total = state?.grand_total ?? order.grand_total;
   const balance = state?.balance_due ?? total;
   const paid = state?.amount_paid ?? '0';
   const settled = Number(balance) <= 0;
@@ -491,15 +493,12 @@ export function PaymentStage({
               </span>
             </button>
 
+            {!partPaid && !isBooking && (
+              <p className="mt-3 text-center text-xs text-muted-foreground">
+                To add or change a discount, tap Back to cart.
+              </p>
+            )}
             <div className="mt-2 flex gap-2">
-              <button
-                type="button"
-                disabled={partPaid || isBooking || !state}
-                className="flex-1 rounded-lg border border-border px-3 py-2 text-xs font-semibold disabled:opacity-40"
-                onClick={() => setDialog('discount')}
-              >
-                Manual discount
-              </button>
               {isBooking ? (
                 <button
                   type="button"
@@ -558,27 +557,12 @@ export function PaymentStage({
         <HoldBillDialog
           defaultLabel={customerName}
           warning={
-            manualOff > 0
+            manualOff > 0 && !keepsDiscount
               ? 'The manual discount on this sale is not kept. Enter it again when the bill is opened.'
               : undefined
           }
           onClose={() => setDialog('none')}
           onHold={holdSale}
-        />
-      )}
-
-      {dialog === 'discount' && (
-        <DiscountDialog
-          orderId={order.order_id}
-          base={Number(state?.manual_discount_base ?? subtotal - couponOff)}
-          totalBefore={grandTotal + manualOff}
-          excluded={state?.manual_discount_excluded ?? []}
-          onClose={() => setDialog('none')}
-          onApplied={(grandTotal) => {
-            setTotal(grandTotal);
-            setDialog('none');
-            void refresh();
-          }}
         />
       )}
 

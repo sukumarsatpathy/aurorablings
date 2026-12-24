@@ -15,6 +15,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.db.models import ProtectedError
 
 from apps.accounts.models import UserRole
@@ -593,6 +594,52 @@ class POSQuoteView(APIView):
             return _bad(exc)
 
 
+def _approver(data, user):
+    """
+    Whose authority a discount past the staff limit rests on: the admin signed
+    in, or a manager who typed their own login at the till. None for staff alone.
+    """
+    from apps.pos import order_service
+
+    if data.get("approver_email") and data.get("approver_password"):
+        approver = order_service.authenticate_approver(
+            email=data["approver_email"], password=data["approver_password"],
+        )
+        if approver is None:
+            raise order_service.POSOrderError("The manager's email or password is not right.")
+        return approver
+    return user if _is_admin(user) else None
+
+
+class DiscountApprovalView(APIView):
+    """
+    POST /pos/discount-approval/ {approver_email, approver_password}
+
+    Checks a manager's login while they are still at the till. It grants
+    nothing: the same login is checked again when the sale is created.
+    """
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+    MAX_FAILURES = 10
+
+    def post(self, request):
+        from django.core.cache import cache
+
+        from apps.pos import order_service
+
+        key = f"pos:approval-failures:{request.user.pk}"
+        if (cache.get(key) or 0) >= self.MAX_FAILURES:
+            return _bad("Too many wrong tries. Wait 15 minutes.", status.HTTP_429_TOO_MANY_REQUESTS)
+        approver = order_service.authenticate_approver(
+            email=str(request.data.get("approver_email") or ""),
+            password=str(request.data.get("approver_password") or ""),
+        )
+        if approver is None:
+            cache.set(key, (cache.get(key) or 0) + 1, 15 * 60)
+            return _bad("The manager's email or password is not right.", status.HTTP_403_FORBIDDEN)
+        cache.delete(key)
+        return Response({"approved_by": approver.get_full_name() or approver.email})
+
+
 class POSOrderCreateView(APIView):
     """Ring up a sale. Unpaid on creation — money is taken separately."""
     permission_classes = [IsAuthenticated, IsStaffOrAdmin]
@@ -611,22 +658,32 @@ class POSOrderCreateView(APIView):
         items = _sale_lines(data["items"])
         try:
             hampers = _sale_hampers(data.get("hampers"))
-            order = order_service.create_pos_order(
-                items=items,
-                hampers=hampers,
-                shift=shift,
-                staff=request.user,
-                contact_name=data.get("contact_name", ""),
-                contact_phone=data.get("contact_phone", ""),
-                contact_email=data.get("contact_email", ""),
-                contact_date_of_birth=data.get("contact_date_of_birth"),
-                contact_anniversary_date=data.get("contact_anniversary_date"),
-                create_account=data.get("create_account", True),
-                coupon_code=data.get("coupon_code", ""),
-                fulfilment_type=data["fulfilment_type"],
-                shipping_address=data.get("shipping_address"),
-                notes=data.get("notes", ""),
-            )
+            approver = _approver(data, request.user)
+            # One unit: a refused discount must not leave a full-price sale behind.
+            with transaction.atomic():
+                order = order_service.create_pos_order(
+                    items=items,
+                    hampers=hampers,
+                    shift=shift,
+                    staff=request.user,
+                    approved_by=approver,
+                    contact_name=data.get("contact_name", ""),
+                    contact_phone=data.get("contact_phone", ""),
+                    contact_email=data.get("contact_email", ""),
+                    contact_date_of_birth=data.get("contact_date_of_birth"),
+                    contact_anniversary_date=data.get("contact_anniversary_date"),
+                    create_account=data.get("create_account", True),
+                    coupon_code=data.get("coupon_code", ""),
+                    fulfilment_type=data["fulfilment_type"],
+                    shipping_address=data.get("shipping_address"),
+                    notes=data.get("notes", ""),
+                )
+                bill = data.get("bill_discount")
+                if bill:
+                    order = order_service.apply_manual_discount(
+                        order=order, percent=bill.get("percent"), amount=bill.get("amount"),
+                        reason=bill["reason"], staff=request.user, approved_by=approver,
+                    )
         except order_service.POSOrderError as exc:
             return _bad(exc, status.HTTP_409_CONFLICT)
         except Exception as exc:  # stock/pricing failures from place_order
@@ -747,15 +804,16 @@ class CatalogueSearchView(APIView):
                 product__deleted_at__isnull=True,
             )
             .select_related("product__category__parent")
-            # One image per row, fetched in one extra query rather than one per
-            # variant. Ordered so the flagged primary wins; the till only ever
-            # renders the first.
+            # The product's photos with the options each one shows, fetched once
+            # for the whole page; _thumbnail picks the variant's own.
             .prefetch_related(
                 Prefetch(
                     "product__media",
-                    queryset=ProductMedia.objects.order_by("-is_primary", "sort_order"),
+                    queryset=ProductMedia.objects.order_by("-is_primary", "sort_order")
+                    .prefetch_related("attribute_values"),
                     to_attr="pos_media",
-                )
+                ),
+                "attribute_values",
             )
             .annotate(
                 wh_available=Sum("stock_records__available", filter=_active_wh),
@@ -806,31 +864,42 @@ class CatalogueSearchView(APIView):
                     pass
             variants = variants.filter(match)
 
-        try:
-            limit = min(int(request.query_params.get("limit", 40)), 100)
-        except (TypeError, ValueError):
-            limit = 40
+        category = (request.query_params.get("category") or "").strip()
+        if category:
+            try:
+                # A category shows what is in its sub-categories too.
+                variants = variants.filter(
+                    Q(product__category_id=category)
+                    | Q(product__category__parent_id=category)
+                    | Q(product__category__parent__parent_id=category)
+                )
+            except (ValueError, DjangoValidationError):
+                return _bad("Unknown category.")
 
-        return Response(self._rows(variants.order_by("product__name", "name")[:limit]))
+        try:
+            limit = max(1, min(int(request.query_params.get("limit", 40)), 100))
+            offset = max(0, int(request.query_params.get("offset", 0)))
+        except (TypeError, ValueError):
+            limit, offset = 40, 0
+
+        # The id settles ties, so "show more" never repeats or skips a piece.
+        return Response(self._rows(variants.order_by("product__name", "name", "id")[offset:offset + limit]))
 
     @staticmethod
     def _thumbnail(variant, request):
         """
-        The product's primary image, at the smallest generated size.
+        The photo of this variant, at the smallest generated size.
 
-        Images live on the product, not the variant, so every variant of a
-        product shows the same picture — which is what a staff member needs:
-        they are looking for "the green jhumkas", then picking the size. The
-        small derivative is deliberate: a stall runs on 4G and a grid of
-        full-size jewellery photographs is a counter that will not load.
+        The same rule as the website: the photo tagged with the variant's
+        options, else the product's main photo. The small size is deliberate: a
+        stall runs on 4G and a grid of full-size photographs will not load.
         """
+        from apps.catalog.media import variant_photo
         from core.media import build_media_url
 
         media = getattr(variant.product, "pos_media", None) if variant.product_id else None
-        if not media:
-            return None
-        first = media[0]
-        return build_media_url(first.image_small or first.image, request=request)
+        photo = variant_photo(variant, media or [])
+        return build_media_url(photo.image_small or photo.image, request=request) if photo else None
 
     def _rows(self, variants):
         request = self.request
@@ -945,21 +1014,29 @@ class CustomerLookupView(APIView):
 
         match = find_customer(phone=phone, email=(request.query_params.get("email") or "").strip())
 
+        # What was bought on this number, account or not. Most counter
+        # customers give no email, so they have orders but no account.
+        from apps.pos import customers
+        past = customers.summary(customers.phone_key(phone))
+        history = {k: past[k] for k in ("key", "name", "email", "orders", "spent", "last_order")}
+
         if match.conflict and match.user is None:
             return Response({
                 "found": False,
                 "conflict": True,
                 "reason": match.reason,
+                "history": history,
             })
 
         if match.user is None:
-            return Response({"found": False, "conflict": False, "reason": match.reason})
+            return Response({"found": False, "conflict": False, "reason": match.reason, "history": history})
 
         user = match.user
         return Response({
             "found": True,
             "conflict": match.conflict,
             "reason": match.reason,
+            "history": history,
             "customer": {
                 "id": str(user.id),
                 "name": user.get_full_name() or user.email,
@@ -1420,16 +1497,11 @@ class SalesListView(APIView):
     def get(self, request):
         from datetime import datetime, time, timedelta
 
-        from django.db.models import Count, OuterRef, Q, Subquery, Sum
+        from django.db.models import Count, Q, Sum
         from django.utils import timezone
 
-        from apps.orders.models import OrderItem
-        from apps.pos.models import POSReceiptPrint
-
-        from apps.invoices.services.invoice_service import InvoiceService
         from apps.orders.models import OrderStatus, PaymentStatus
-        from apps.payments.models import TenderStatus
-        from apps.pos.receipts import _tender_label
+        from apps.pos.sales import sale_rows
 
         params = request.query_params
         qs = Order.objects.exclude(status=OrderStatus.DRAFT)
@@ -1457,6 +1529,9 @@ class SalesListView(APIView):
                 | Q(user__email__icontains=query)
                 | Q(user__phone__icontains=query)
                 | Q(user__first_name__icontains=query)
+                | Q(user__last_name__icontains=query)
+                | Q(shipping_address__full_name__icontains=query)
+                | Q(shipping_address__phone__icontains=query)
             )
 
         paid_states = [PaymentStatus.PAID, PaymentStatus.PARTIALLY_REFUNDED]
@@ -1471,57 +1546,7 @@ class SalesListView(APIView):
         except (TypeError, ValueError):
             limit, offset = 50, 0
 
-        page = list(
-            qs.select_related("user", "pos_terminal", "created_by_staff")
-            .prefetch_related("tenders")
-            # Subqueries, not joins: summing items and counting prints in one
-            # join would multiply each by the other.
-            .annotate(
-                item_qty=Subquery(
-                    OrderItem.objects.filter(order=OuterRef("pk")).values("order")
-                    .annotate(n=Sum("quantity")).values("n")[:1]
-                ),
-                print_count=Subquery(
-                    POSReceiptPrint.objects.filter(order=OuterRef("pk")).values("order")
-                    .annotate(n=Count("id")).values("n")[:1]
-                ),
-            )
-            .order_by("-created_at")[offset:offset + limit + 1]
-        )
-        has_more = len(page) > limit
-        page = page[:limit]
-
-        rows = []
-        for o in page:
-            user = o.user if o.user_id else None
-            tenders = [
-                {"label": _tender_label(t.method, t.provider).replace("Paid by ", "").replace("Paid ", ""),
-                 "amount": str(t.amount_applied)}
-                for t in o.tenders.all() if t.status == TenderStatus.CAPTURED
-            ]
-            rows.append({
-                "id": str(o.id),
-                "order_number": o.order_number,
-                "channel": o.channel,
-                "status": o.status,
-                "status_label": o.get_status_display(),
-                "payment_status": o.payment_status,
-                "payment_method": o.payment_method,
-                "fulfilment_type": o.fulfilment_type,
-                "created_at": o.created_at,
-                "time": timezone.localtime(o.created_at).strftime("%d-%m %I:%M %p"),
-                "customer_name": (o.contact_name or (user.get_full_name() if user else "")
-                                  or (o.shipping_address or {}).get("full_name", "")),
-                "customer_phone": o.contact_phone or (getattr(user, "phone", "") if user else ""),
-                "item_qty": o.item_qty or 0,
-                "grand_total": str(o.grand_total),
-                "tenders": tenders,
-                "terminal": o.pos_terminal.code if o.pos_terminal_id else "",
-                "cashier": (o.created_by_staff.first_name if o.created_by_staff_id else ""),
-                "print_count": o.print_count or 0,
-                "printable": o.status != OrderStatus.CANCELLED,
-                "invoice_url": InvoiceService.build_public_invoice_url(order_id=str(o.id)),
-            })
+        rows, has_more = sale_rows(qs, limit=limit, offset=offset)
 
         return Response({
             "count": summary["count"] or 0,
@@ -1695,3 +1720,65 @@ class HeldBillCloseView(APIView):
         except held_bills.HeldBillError as exc:
             return _bad(exc, status.HTTP_409_CONFLICT)
         return Response(held_bills.serialise(bill))
+
+
+# ─────────────────────────────────────────────────────────────
+#  Customers — past purchases by phone, name or email
+#
+#  GET /pos/customers/search/?q=            → people
+#  GET /pos/customers/history/?key=&offset= → one person and their orders
+#  GET /pos/categories/                     → categories with something to sell
+# ─────────────────────────────────────────────────────────────
+
+class CustomerSearchView(APIView):
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+
+    def get(self, request):
+        from apps.pos import customers
+
+        return Response(customers.search(request.query_params.get("q") or ""))
+
+
+class CustomerHistoryView(APIView):
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+    PAGE = 20
+
+    def get(self, request):
+        from apps.pos import customers
+        from apps.pos.sales import sale_rows
+
+        key = request.query_params.get("key") or ""
+        try:
+            offset = max(0, int(request.query_params.get("offset", 0)))
+        except (TypeError, ValueError):
+            offset = 0
+        try:
+            person = customers.summary(key)
+            rows, has_more = sale_rows(
+                customers.orders_for(key), limit=self.PAGE, offset=offset, with_items=True,
+            )
+        except customers.UnknownCustomer as exc:
+            return _bad(exc)
+        return Response({"customer": person, "results": rows, "has_more": has_more})
+
+
+class POSCategoryListView(APIView):
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+
+    def get(self, request):
+        from apps.catalog.models import Category
+
+        used = set(
+            CatalogueSearchView._sellable_variants().order_by()
+            .values_list("product__category_id", flat=True).distinct()
+        )
+        categories = {c.id: c for c in Category.all_objects.all()}
+        shown = {}
+        for category_id in used:
+            node, depth = categories.get(category_id), 0
+            # Parents too: picking one shows everything under it.
+            while node is not None and depth < 3:
+                shown[node.id] = node
+                node, depth = categories.get(node.parent_id), depth + 1
+        ordered = sorted(shown.values(), key=lambda c: (c.sort_order, c.name.lower()))
+        return Response([{"id": str(c.id), "name": c.name} for c in ordered])

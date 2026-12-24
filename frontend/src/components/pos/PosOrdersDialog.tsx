@@ -54,6 +54,22 @@ export function PosOrdersDialog({ onClose }: Props) {
     return () => window.clearTimeout(t);
   }, [query]);
 
+  /**
+   * Someone searching wants the sale, whenever and wherever it was made: a
+   * search opens up to all days and both channels, and clearing it goes back to
+   * today's counter sales. The day and channel can still be picked afterwards.
+   */
+  const search = (text: string) => {
+    if (text.trim() && !query.trim()) {
+      setDate('');
+      setChannel('all');
+    } else if (!text.trim() && query.trim()) {
+      setDate(localDay());
+      setChannel('pos');
+    }
+    setQuery(text);
+  };
+
   // A search with no date looks across all days; otherwise the chosen day.
   const filters = useCallback(
     (offset: number): PosSalesFilters => ({
@@ -151,8 +167,8 @@ export function PosOrdersDialog({ onClose }: Props) {
         />
         <input
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search order no, name, phone…"
+          onChange={(e) => search(e.target.value)}
+          placeholder="Search order no, name, phone, email…"
           className="min-w-[180px] flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-sm outline-none focus:border-primary"
         />
         {debounced && date && (

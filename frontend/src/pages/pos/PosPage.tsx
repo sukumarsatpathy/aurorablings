@@ -13,7 +13,9 @@ import { PaymentStage } from '@/components/pos/PaymentStage';
 import { CatalogueGrid } from '@/components/pos/CatalogueGrid';
 import { CameraScanner } from '@/components/pos/CameraScanner';
 import { CloseShiftDialog } from '@/components/pos/CloseShiftDialog';
-import { DiscountItemsDialog } from '@/components/pos/DiscountItemsDialog';
+import { CustomersDialog } from '@/components/pos/CustomersDialog';
+import { DiscountDialog } from '@/components/pos/DiscountDialog';
+import { PosLogout } from '@/components/pos/PosLogout';
 import { ExpenseDialog } from '@/components/pos/ExpenseDialog';
 import { PosOrdersDialog } from '@/components/pos/PosOrdersDialog';
 import { QuickAddDialog } from '@/components/pos/QuickAddDialog';
@@ -28,11 +30,13 @@ import { PrinterDialog } from '@/components/pos/PrinterDialog';
 import { useBranding } from '@/hooks/useBranding';
 import { CHOOSE_PRINTER_EVENT, getPrinter, nativePrintAvailable } from '@/lib/receipt/nativePrinter';
 import { scanBeep, useBarcodeScanner } from '@/hooks/useBarcodeScanner';
-import { newKey, prepareCart, usePosCart } from '@/hooks/usePosCart';
+import { entrySaving, newKey, prepareCart, usePosCart } from '@/hooks/usePosCart';
 import { usePosShift } from '@/hooks/usePosShift';
 import posService, {
+  STAFF_PRICE_CEILING_PCT,
   quickItemToRow,
   type CatalogueRow,
+  type DiscountApproval,
   type HeldBill,
   type HeldBillData,
   type PosOrder,
@@ -97,6 +101,11 @@ export function PosPage() {
   const [heldOpen, setHeldOpen] = useState(false);
   const [holding, setHolding] = useState(false);
   const [discounting, setDiscounting] = useState(false);
+  // A manager's login for a discount past the staff limit. In memory only, and
+  // dropped as soon as the sale is created, held or cleared.
+  const [approval, setApproval] = useState<DiscountApproval | null>(null);
+  // The customer search; a key opens straight on that person's purchases.
+  const [customersKey, setCustomersKey] = useState<string | null>(null);
   const [heldCount, setHeldCount] = useState(0);
   // Android app: this phone's receipt printer (Bluetooth / Wi-Fi). Opened from
   // the header, or by a print that has no printer chosen yet.
@@ -329,6 +338,16 @@ export function PosPage() {
     return () => window.clearTimeout(timer);
   }, [scanNotice]);
 
+  // Past the staff limit without a manager: the server would refuse the sale.
+  const pastLimit = (off: number, from: number) => from > 0 && (off / from) * 100 > STAFF_PRICE_CEILING_PCT + 0.004;
+  const needsApproval =
+    !isAdmin &&
+    !approval &&
+    (cart.entries.some((e) => pastLimit(entrySaving(e), Number(e.row.price) * e.quantity)) ||
+      pastLimit(cart.billOff, cart.billBase));
+  /** What the cart comes to after every discount. */
+  const cartTotal = cart.indicativeSubtotal - cart.billOff;
+
   const createSale = async () => {
     if (!shift) return;
     if (fulfilment === 'carry_away' && cartNeedsPhotos) {
@@ -345,6 +364,10 @@ export function PosPage() {
         setOrderError(`Courier needs a complete address: ${missing.join(', ')}.`);
         return;
       }
+    }
+    if (needsApproval) {
+      setDiscounting(true);
+      return;
     }
     setCreating(true);
     setOrderError('');
@@ -374,8 +397,17 @@ export function PosPage() {
         date_of_birth: customer?.dateOfBirth || null,
         anniversary_date: customer?.anniversaryDate || null,
         create_account: Boolean(customer?.createAccount && customer?.email),
+        ...(cart.billDiscount && cart.billOff > 0
+          ? {
+              bill_discount: cart.billDiscount.percent
+                ? cart.billDiscount
+                : { amount: cart.billOff.toFixed(2), reason: cart.billDiscount.reason },
+            }
+          : {}),
+        ...(approval ?? {}),
       });
       setOrder(created);
+      setApproval(null);
       setActiveHamperKey(null);
       // The cart is deliberately kept until the sale is settled or abandoned:
       // it is what "back to cart" restores, and re-typing a five-line sale
@@ -432,6 +464,7 @@ export function PosPage() {
     cart.clear();
     setActiveHamperKey(null);
     setDiscounting(false);
+    setApproval(null);
     setEditingVariantId(null);
     setOrderError('');
     setMobileView('products');
@@ -454,6 +487,7 @@ export function PosPage() {
         customer,
         fulfilment,
         address: fulfilment === 'ship' ? courierAddress : null,
+        bill_discount: cart.billDiscount,
       },
     };
     const content = JSON.stringify(bill);
@@ -463,7 +497,7 @@ export function PosPage() {
   };
 
   const holdCart = async (label: string) => {
-    await saveHeld(label, cart.lines, cart.hamperLines, cart.indicativeSubtotal);
+    await saveHeld(label, cart.lines, cart.hamperLines, cartTotal);
     resetTill();
     setHolding(false);
     setScanNotice({ kind: 'ok', text: 'Bill held. Open it again from Held bills.', at: Date.now() });
@@ -474,13 +508,13 @@ export function PosPage() {
     // Read everything first: if this fails, nothing has moved.
     const prepared = await prepareCart(bill.data.lines, bill.data.hampers);
     if (cart.itemCount) {
-      await saveHeld('', cart.lines, cart.hamperLines, cart.indicativeSubtotal);
+      await saveHeld('', cart.lines, cart.hamperLines, cartTotal);
       resetTill();
     }
     claimKeys.current[bill.id] = claimKeys.current[bill.id] || newKey();
     await posService.openHeldBill(bill.id, claimKeys.current[bill.id]);
     resetTill();
-    cart.load(prepared);
+    cart.load(prepared, bill.data.bill_discount || null);
     setCustomer(bill.data.customer);
     setFulfilment(bill.data.fulfilment);
     setCourierAddress(bill.data.address || EMPTY_ADDRESS);
@@ -491,7 +525,7 @@ export function PosPage() {
   /** Put an existing order back on the payment screen (a part-paid sale). */
   const openPartPaid = async (orderId: string) => {
     const state = await posService.paymentState(orderId);
-    if (cart.itemCount) await saveHeld('', cart.lines, cart.hamperLines, cart.indicativeSubtotal);
+    if (cart.itemCount) await saveHeld('', cart.lines, cart.hamperLines, cartTotal);
     resetTill();
     setOrder({
       order_id: orderId,
@@ -518,13 +552,18 @@ export function PosPage() {
 
   if (!shift) {
     return (
-      <ShiftGate
-        terminals={terminals}
-        terminalId={terminalId}
-        onChooseTerminal={chooseTerminal}
-        onOpenShift={openShift}
-        error={error}
-      />
+      <div className="relative">
+        <div className="absolute right-3 top-3 z-10">
+          <PosLogout cartCount={cart.itemCount} shiftOpen={false} saleOnScreen={false} onSaveCart={() => holdCart('')} />
+        </div>
+        <ShiftGate
+          terminals={terminals}
+          terminalId={terminalId}
+          onChooseTerminal={chooseTerminal}
+          onOpenShift={openShift}
+          error={error}
+        />
+      </div>
     );
   }
 
@@ -557,6 +596,14 @@ export function PosPage() {
         >
           ← Admin
         </Link>
+        <span className="ml-auto min-w-0 lg:order-last lg:ml-0">
+          <PosLogout
+            cartCount={cart.itemCount}
+            shiftOpen
+            saleOnScreen={Boolean(order)}
+            onSaveCart={() => holdCart('')}
+          />
+        </span>
         {/* On a phone the buttons get their own row, which scrolls sideways if
             it still doesn't fit; on a wide screen (laptop) they sit on the right. */}
         <span className="order-last -mx-3 flex w-[calc(100%+1.5rem)] min-w-0 items-center gap-2 overflow-x-auto px-3 text-xs text-muted-foreground tabular-nums md:-mx-4 md:w-[calc(100%+2rem)] md:px-4 lg:order-none lg:mx-0 lg:ml-auto lg:w-auto lg:gap-4 lg:overflow-visible lg:px-0 [&>*]:shrink-0">
@@ -580,6 +627,14 @@ export function PosPage() {
             className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold ${heldCount ? 'border-amber-400 bg-amber-50 text-amber-800' : 'border-border text-foreground'}`}
           >
             Held bills{heldCount ? ` (${heldCount})` : ''}
+          </button>
+          <button
+            type="button"
+            onClick={() => setCustomersKey('')}
+            title="Find a customer and see what they bought"
+            className="rounded-md border border-border px-2.5 py-1 text-[11px] font-semibold text-foreground"
+          >
+            Customers
           </button>
           <button
             type="button"
@@ -641,15 +696,50 @@ export function PosPage() {
         />
       )}
 
-      {discounting && !order && cart.entries.length > 0 && (
-        <DiscountItemsDialog
+      {discounting && !order && cart.itemCount > 0 && (
+        <DiscountDialog
           entries={cart.entries}
+          billBase={cart.billBase}
+          billDiscount={cart.billDiscount}
+          billOff={cart.billOff}
           isAdmin={isAdmin}
+          needsApproval={needsApproval}
           onClose={() => setDiscounting(false)}
-          onApply={(overrides) => {
+          onItems={(overrides) => {
             cart.setLinePrices(overrides);
             setOrderError('');
           }}
+          onBill={(discount) => {
+            cart.setBillDiscount(discount);
+            setOrderError('');
+          }}
+          onApproved={setApproval}
+        />
+      )}
+
+      {customersKey !== null && (
+        <CustomersDialog
+          initialKey={customersKey}
+          onClose={() => setCustomersKey(null)}
+          onAttach={
+            order
+              ? undefined
+              : (person) => {
+                  setCustomer({
+                    id: person.account_id || undefined,
+                    name: person.name === 'No name' ? '' : person.name,
+                    phone: person.phone.replace(/\D/g, '').slice(-10),
+                    email: person.email,
+                    // Finding someone is not them asking for an account.
+                    createAccount: false,
+                    existing: Boolean(person.account_id),
+                    orders: person.orders,
+                    dateOfBirth: person.date_of_birth || '',
+                    anniversaryDate: person.anniversary_date || '',
+                  });
+                  setCustomersKey(null);
+                }
+          }
         />
       )}
 
@@ -787,12 +877,13 @@ export function PosPage() {
             shiftId={shift.id}
             customerPhone={customer?.phone}
             customerName={customer?.name}
+            keepsDiscount={Boolean(cart.billDiscount)}
             onHold={async (label, lines, hampers, subtotal) => {
               const keep = hampers.flatMap((h) =>
                 h.template_id ? [{ template_id: h.template_id, gift_message: h.gift_message, items: h.items }] : [],
               );
               try {
-                await saveHeld(label, lines, keep, subtotal);
+                await saveHeld(label, lines, keep, subtotal - cart.billOff);
               } catch {
                 // The order is already cancelled: put its pieces back on the
                 // till rather than lose them.
@@ -849,7 +940,12 @@ export function PosPage() {
           </button>
         </div>
       )}
-      <CustomerPanel value={customer} onChange={setCustomer} />
+      <CustomerPanel
+        value={customer}
+        onChange={setCustomer}
+        onFind={() => setCustomersKey('')}
+        onViewPurchases={setCustomersKey}
+      />
       {scanNotice && (
         <div
           role="status"
@@ -877,7 +973,7 @@ export function PosPage() {
           >
             {view === 'products'
               ? 'Products'
-              : `Cart · ${cart.itemCount}${cart.itemCount ? ` · ₹${Math.round(cart.indicativeSubtotal).toLocaleString('en-IN')}` : ''}`}
+              : `Cart · ${cart.itemCount}${cart.itemCount ? ` · ₹${Math.round(cartTotal).toLocaleString('en-IN')}` : ''}`}
           </button>
         ))}
       </div>
@@ -898,7 +994,8 @@ export function PosPage() {
         <CartPanel
           entries={cart.entries}
           itemCount={cart.itemCount}
-          indicativeSubtotal={cart.indicativeSubtotal}
+          indicativeSubtotal={cartTotal}
+          billOff={cart.billOff}
           busy={creating}
           onSetQuantity={cart.setQuantity}
           onRemove={cart.remove}

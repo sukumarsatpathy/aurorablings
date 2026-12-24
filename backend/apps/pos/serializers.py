@@ -211,7 +211,23 @@ class POSQuoteSerializer(serializers.Serializer):
         return attrs
 
 
+class BillDiscountSerializer(serializers.Serializer):
+    """A discount on the whole bill, chosen in the cart: a percent or an amount."""
+    percent = serializers.DecimalField(max_digits=5, decimal_places=2, min_value=Decimal("0.01"), required=False)
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"), required=False)
+    reason = serializers.CharField(max_length=50)
+
+    def validate(self, attrs):
+        if (attrs.get("percent") is None) == (attrs.get("amount") is None):
+            raise serializers.ValidationError("Give either a percent or an amount.")
+        return attrs
+
+
 class POSOrderCreateSerializer(OccasionDateValidationMixin, POSQuoteSerializer):
+    bill_discount = BillDiscountSerializer(required=False, allow_null=True)
+    # A manager's login, only when a discount on this sale is past the staff limit.
+    approver_email = serializers.EmailField(required=False, allow_blank=True)
+    approver_password = serializers.CharField(required=False, allow_blank=True, trim_whitespace=False)
     shift = serializers.UUIDField()
     contact_name = serializers.CharField(required=False, allow_blank=True, max_length=150)
     contact_phone = serializers.CharField(required=False, allow_blank=True, max_length=20)
@@ -416,6 +432,7 @@ class HeldDataSerializer(serializers.Serializer):
     customer = HeldCustomerSerializer(required=False, allow_null=True, default=None)
     fulfilment = serializers.ChoiceField(choices=["carry_away", "ship", "pickup"], default="carry_away")
     address = HeldAddressSerializer(required=False, allow_null=True, default=None)
+    bill_discount = BillDiscountSerializer(required=False, allow_null=True, default=None)
 
 
 class HoldBillSerializer(serializers.Serializer):
