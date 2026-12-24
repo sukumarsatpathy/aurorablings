@@ -1,9 +1,11 @@
 /**
  * How long someone stays signed in on this device.
  *
- * An admin stays signed in until they log out. Everyone else is signed out
- * after ten minutes without touching the screen, as before, and never while
- * they are working: the 30-minute access token is renewed behind the scenes.
+ * An admin stays signed in until they log out, and so does anyone at the till:
+ * the POS only signs out when the logout button is pressed. Everywhere else
+ * people are signed out after ten minutes without touching the screen, and
+ * never while they are active: the 30-minute access token is renewed behind
+ * the scenes.
  */
 
 const LAST_ACTIVE_KEY = 'aurora_last_active';
@@ -23,6 +25,14 @@ export function currentUser(): { role?: string; first_name?: string; email?: str
 }
 
 export const isAdminSession = (): boolean => currentUser()?.role === 'admin';
+
+const atTill = (): boolean => /^\/pos(\/|$)/.test(window.location.pathname);
+
+/** True where nobody is signed out for being idle. */
+export const staysSignedIn = (): boolean => isAdminSession() || atTill();
+
+/** When someone last touched any tab of this site on this device. */
+export const lastActiveAt = (): number => Number(localStorage.getItem(LAST_ACTIVE_KEY) || 0);
 
 function accessExpired(): boolean {
   try {
@@ -50,11 +60,10 @@ export function markActive(): void {
   }
 }
 
-/** True when a non-admin has been away longer than the idle limit. */
+/** True when someone the idle limit applies to has been away longer than it. */
 export function idledOut(): boolean {
-  if (isAdminSession()) return false;
-  const last = Number(localStorage.getItem(LAST_ACTIVE_KEY) || 0);
-  return Date.now() - last > IDLE_LIMIT_MS;
+  if (staysSignedIn()) return false;
+  return Date.now() - lastActiveAt() > IDLE_LIMIT_MS;
 }
 
 /** Forget the sign-in on this device. */

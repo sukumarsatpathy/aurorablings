@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Modal, ModalContent, ModalFooter, ModalHeader, ModalTitle } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
-import { IDLE_LIMIT_MS, isAdminSession, markActive } from '@/lib/session';
+import { IDLE_LIMIT_MS, clearSession, lastActiveAt, markActive, staysSignedIn } from '@/lib/session';
 
 const DEFAULT_WARNING_MS = 2 * 60 * 1000; // show modal 2 minutes before logout
 const SESSION_TIMEOUT_EVENT = 'aurora:session-timeout-update';
@@ -39,11 +39,9 @@ export const SessionTimeoutManager: React.FC<SessionTimeoutManagerProps> = ({ pr
   const [warningOpen, setWarningOpen] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(Math.ceil(warningMs / 1000));
 
-  const warningTimerRef = useRef<number | null>(null);
-  const logoutTimerRef = useRef<number | null>(null);
-  const heartbeatRef = useRef<number | null>(null);
   const titleBlinkRef = useRef<number | null>(null);
-  const logoutAtRef = useRef<number>(0);
+  // Set when a page opens and on every touch in this tab.
+  const lastTouchRef = useRef<number>(0);
   const defaultTitleRef = useRef<string>('');
 
   const isAuthenticated = useCallback(() => {
@@ -57,90 +55,67 @@ export const SessionTimeoutManager: React.FC<SessionTimeoutManagerProps> = ({ pr
     }
   };
 
-  const clearAllTimers = useCallback(() => {
-    clearTimer(warningTimerRef.current);
-    clearTimer(logoutTimerRef.current);
-    clearTimer(heartbeatRef.current);
-    clearTimer(titleBlinkRef.current);
-    warningTimerRef.current = null;
-    logoutTimerRef.current = null;
-    heartbeatRef.current = null;
-    titleBlinkRef.current = null;
-    document.title = defaultTitleRef.current;
-  }, []);
-
   const forceLogout = useCallback(() => {
-    localStorage.removeItem('auth_token');
-    localStorage.removeItem('refresh_token');
-    localStorage.removeItem('auth_user');
-    clearAllTimers();
+    clearSession();
     setWarningOpen(false);
 
     const next = `${location.pathname}${location.search}`;
     navigate(`/login?next=${encodeURIComponent(next)}`, { replace: true });
-  }, [clearAllTimers, location.pathname, location.search, navigate]);
-
-  const startWarningCountdown = useCallback(() => {
-    setWarningOpen(true);
-  }, []);
-
-  const scheduleSession = useCallback(() => {
-    clearAllTimers();
-
-    if (!isAuthenticated() || location.pathname === '/login') {
-      return;
-    }
-
-    setWarningOpen(false);
-    // An admin stays signed in until they log out.
-    if (isAdminSession()) return;
-
-    setSecondsLeft(Math.ceil(sessionTimeoutMs / 1000));
-
-    logoutAtRef.current = Date.now() + sessionTimeoutMs;
-
-    clearTimer(heartbeatRef.current);
-    heartbeatRef.current = window.setInterval(() => {
-      const remainingMs = Math.max(0, logoutAtRef.current - Date.now());
-      const remainingSeconds = Math.ceil(remainingMs / 1000);
-      setSecondsLeft(remainingSeconds);
-      if (remainingSeconds <= 0) {
-        clearTimer(heartbeatRef.current);
-        heartbeatRef.current = null;
-      }
-    }, 1000);
-
-    warningTimerRef.current = window.setTimeout(() => {
-      startWarningCountdown();
-    }, Math.max(0, sessionTimeoutMs - warningMs));
-
-    logoutTimerRef.current = window.setTimeout(() => {
-      forceLogout();
-    }, sessionTimeoutMs);
-  }, [clearAllTimers, forceLogout, isAuthenticated, location.pathname, sessionTimeoutMs, startWarningCountdown, warningMs]);
+  }, [location.pathname, location.search, navigate]);
 
   const handleStayLoggedIn = useCallback(() => {
+    lastTouchRef.current = Date.now();
     markActive();
-    scheduleSession();
-  }, [scheduleSession]);
+    setWarningOpen(false);
+    setSecondsLeft(Math.ceil(sessionTimeoutMs / 1000));
+  }, [sessionTimeoutMs]);
 
   useEffect(() => {
     defaultTitleRef.current = preferredTitle?.trim() || document.title;
   }, [preferredTitle]);
 
   useEffect(() => {
-    scheduleSession();
-    return () => clearAllTimers();
-  }, [scheduleSession, clearAllTimers]);
+    // Opening a page counts as being here.
+    lastTouchRef.current = Date.now();
+
+    const tick = () => {
+      if (!isAuthenticated() || location.pathname === '/login') {
+        setWarningOpen(false);
+        return;
+      }
+      if (staysSignedIn()) {
+        // An open till counts as activity, so an idle Admin or website tab
+        // beside it cannot sign the counter out.
+        markActive();
+        setWarningOpen(false);
+        return;
+      }
+      // Activity in another tab keeps this one signed in too.
+      const last = Math.max(lastTouchRef.current, lastActiveAt());
+      const remainingMs = sessionTimeoutMs - (Date.now() - last);
+      if (remainingMs <= 0) {
+        forceLogout();
+        return;
+      }
+      setSecondsLeft(Math.ceil(remainingMs / 1000));
+      setWarningOpen(remainingMs <= warningMs);
+    };
+
+    const start = window.setTimeout(tick, 0);
+    const timer = window.setInterval(tick, 1000);
+    return () => {
+      window.clearTimeout(start);
+      window.clearInterval(timer);
+    };
+  }, [forceLogout, isAuthenticated, location.pathname, sessionTimeoutMs, warningMs]);
 
   useEffect(() => {
-    if (!isAuthenticated() || warningOpen) {
-      return;
-    }
+    if (warningOpen) return;
 
     const onActivity = () => {
+      if (!isAuthenticated()) return;
+      lastTouchRef.current = Date.now();
       markActive();
-      scheduleSession();
     };
 
     const events: Array<keyof WindowEventMap> = ['mousedown', 'keydown', 'scroll', 'touchstart'];
@@ -149,7 +124,7 @@ export const SessionTimeoutManager: React.FC<SessionTimeoutManagerProps> = ({ pr
     return () => {
       events.forEach((evt) => window.removeEventListener(evt, onActivity));
     };
-  }, [isAuthenticated, scheduleSession, warningOpen]);
+  }, [isAuthenticated, warningOpen]);
 
   useEffect(() => {
     const emit = () => {
@@ -223,14 +198,13 @@ export const SessionTimeoutManager: React.FC<SessionTimeoutManagerProps> = ({ pr
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key === 'auth_token' && !event.newValue) {
-        clearAllTimers();
         setWarningOpen(false);
       }
     };
 
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [clearAllTimers]);
+  }, []);
 
   if (!isAuthenticated() || location.pathname === '/login') {
     return null;
@@ -257,7 +231,7 @@ export const SessionTimeoutManager: React.FC<SessionTimeoutManagerProps> = ({ pr
             Click below to remain logged in.
           </p>
         </div>
-        <ModalFooter>
+        <ModalFooter className="gap-3 sm:gap-2">
           <Button
             variant="outline"
             onClick={forceLogout}

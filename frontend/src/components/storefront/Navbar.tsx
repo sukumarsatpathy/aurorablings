@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 import { gsap } from 'gsap';
 import { useBranding } from '@/hooks/useBranding';
 import cartService from '@/services/api/cart';
+import { LogoutCountdown } from './LogoutCountdown';
 
 const normalizeRole = (role?: string) => String(role || '').trim().toLowerCase();
 const isPrivilegedRole = (role?: string) => {
@@ -290,6 +291,7 @@ export const Navbar: React.FC = () => {
 
         {/* Actions & Mobile Toggle */}
         <div className="flex items-center gap-4 md:gap-6">
+          {isAuthenticated && <LogoutCountdown />}
           <Link to="/cart" className="inline-flex relative text-slate-600 hover:text-primary transition-colors">
             <ShoppingBag size={20} />
             <span className="absolute -top-2 -right-2 bg-primary text-primary-foreground text-[10px] font-bold h-4 min-w-4 px-1 rounded-full flex items-center justify-center">
