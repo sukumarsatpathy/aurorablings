@@ -239,6 +239,8 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             "channel", "fulfilment_type",
             "shipping_address", "billing_address",
             "subtotal", "coupon_code", "discount_amount", "shipping_cost", "tax_amount",
+            # Taken off the whole bill at the counter; separate from the coupon.
+            "manual_discount_amount", "manual_discount_reason",
             "grand_total", "currency",
             "tracking_number", "shipping_carrier",
             "shipment",

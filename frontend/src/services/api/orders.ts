@@ -62,6 +62,9 @@ export interface AdminOrderDetail extends AdminOrderListRow {
   billing_address?: Record<string, string>;
   subtotal: string;
   discount_amount: string;
+  /** Taken off the whole bill at the counter (POS); separate from the coupon. */
+  manual_discount_amount?: string;
+  manual_discount_reason?: string;
   shipping_cost: string;
   tax_amount: string;
   notes?: string;

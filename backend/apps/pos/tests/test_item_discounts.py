@@ -175,3 +175,23 @@ class ItemDiscountTests(CartEditFixture):
     def test_price_correction_is_not_called_a_saving(self):
         r = self.receipt(self.sell([self.line(price="950", reason="price_correction")]))
         self.assertEqual((r["savings"], "list_rate" in r["lines"][0]), ("", False))
+
+    def test_admin_order_screen_gets_the_manual_discount_and_saving_keeps_it(self):
+        order = self.sell([self.line(), self.line(self.silver)])
+        self.off(order, percent=Decimal("10"))
+        client = APIClient()
+        client.force_authenticate(self.admin)
+        url = f"/api/v1/orders/admin/{order.id}/"
+        data = client.get(url).data["data"]
+        self.assertEqual(Decimal(data["manual_discount_amount"]), Decimal("190"))
+        self.assertEqual(data["manual_discount_reason"], "bulk_purchase")
+        total = order.grand_total
+        # What the screen sends back when staff save the order.
+        r = client.patch(url, {
+            "subtotal": data["subtotal"], "discount_amount": data["discount_amount"],
+            "shipping_cost": data["shipping_cost"], "tax_amount": data["tax_amount"],
+            "grand_total": data["grand_total"], "notes": "checked",
+        }, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        order.refresh_from_db()
+        self.assertEqual((order.manual_discount_amount, order.grand_total), (Decimal("190.00"), total))

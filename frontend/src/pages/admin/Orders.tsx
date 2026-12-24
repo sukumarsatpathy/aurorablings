@@ -1367,6 +1367,20 @@ export const Orders: React.FC = () => {
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <div>Subtotal</div><div className="text-right font-semibold">{formatCurrency(formData.subtotal)}</div>
                 <div>Discount</div><div className="text-right font-semibold">{formatCurrency(formData.discount_amount)}</div>
+                {/* Shown only: the till sets it, and saving here never sends it. */}
+                {Number(editingOrder?.manual_discount_amount || 0) > 0 ? (
+                  <>
+                    <div>
+                      Manual discount
+                      {editingOrder?.manual_discount_reason
+                        ? ` (${editingOrder.manual_discount_reason.replace(/_/g, ' ')})`
+                        : ''}
+                    </div>
+                    <div className="text-right font-semibold">
+                      -{formatCurrency(Number(editingOrder?.manual_discount_amount || 0))}
+                    </div>
+                  </>
+                ) : null}
                 <div>Shipping</div><div className="text-right font-semibold">{formatCurrency(formData.shipping_cost)}</div>
                 <div>Tax</div><div className="text-right font-semibold">{formatCurrency(formData.tax_amount)}</div>
                 <div className="font-bold">Grand Total</div><div className="text-right font-bold">{formatCurrency(formData.grand_total)}</div>
