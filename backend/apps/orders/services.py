@@ -25,13 +25,16 @@ Core flows:
 4. mark_paid(order, payment_reference, method, changed_by)
    ├─ validates PLACED status
    ├─ records payment fields
-   └─ transitions → PAID
+   ├─ transitions → PAID
+   └─ carry-away only: commits stock, transitions → COMPLETED
 
 5. mark_shipped(order, tracking_number, carrier, changed_by)
+   ├─ commit_reservation()                   on_hand deducted
    └─ transitions PAID/PROCESSING → SHIPPED
 
 6. mark_delivered / mark_completed
-   → straight transitions with timestamp update
+   ├─ commits any holds still open (nothing to do if shipping did it)
+   └─ transitions with timestamp update
 """
 
 from __future__ import annotations
@@ -54,7 +57,7 @@ from apps.cart.models import Cart, CartItem
 from apps.catalog.media import photo_for_variant
 from apps.catalog.models import ProductVariant
 from apps.inventory.services import reserve_stock, release_reservation, commit_reservation
-from apps.inventory.selectors import get_default_warehouse
+from apps.inventory.selectors import get_active_reservations_for_order, get_default_warehouse
 from apps.pricing.services import PricingService
 from apps.pricing.coupons.services import CouponService
 from apps.surcharge.services import SurchargeContext, CartItemContext, calculate_surcharges
@@ -1042,6 +1045,12 @@ def mark_paid(
     ):
         order.delivered_at = order.delivered_at or timezone.now()
         order.save(update_fields=["delivered_at"])
+        # The goods have left the shop: take them off on_hand and end the hold.
+        _commit_open_reservations(
+            order=order,
+            notes="Handed over at the counter",
+            changed_by=changed_by,
+        )
         _apply_transition(
             order=order,
             new_status=OrderStatus.COMPLETED,
@@ -1151,6 +1160,7 @@ def mark_shipped(
 def mark_delivered(*, order: Order, changed_by=None) -> Order:
     order.delivered_at = timezone.now()
     order.save(update_fields=["delivered_at"])
+    _commit_open_reservations(order=order, notes="Order delivered", changed_by=changed_by)
     order = _apply_transition(
         order=order,
         new_status=OrderStatus.DELIVERED,
@@ -1183,6 +1193,7 @@ def mark_delivered(*, order: Order, changed_by=None) -> Order:
 
 @transaction.atomic
 def mark_completed(*, order: Order, changed_by=None, notes: str = "") -> Order:
+    _commit_open_reservations(order=order, notes="Order completed", changed_by=changed_by)
     completed_order = _apply_transition(
         order=order,
         new_status=OrderStatus.COMPLETED,
@@ -1245,6 +1256,19 @@ def mark_partially_refunded(
 # ─────────────────────────────────────────────────────────────
 #  Private helpers
 # ─────────────────────────────────────────────────────────────
+
+def _commit_open_reservations(*, order: Order, notes: str, changed_by=None) -> None:
+    """
+    Commit whatever stock this order still holds; do nothing if it holds none.
+
+    commit_reservation raises when there are no active holds. That is right for
+    shipping, but a finished order often has none left: shipping already
+    committed them, or the sale was quick items only and never reserved any.
+    """
+    if not get_active_reservations_for_order(str(order.id)).exists():
+        return
+    commit_reservation(order_id=str(order.id), notes=notes, created_by=changed_by)
+
 
 def _create_order_hampers(*, order: Order, cart) -> dict:
     """OrderHamper per CartHamper, with a snapshot of the box design. {cart_hamper_id: OrderHamper}."""
