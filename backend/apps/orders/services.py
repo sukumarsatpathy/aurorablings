@@ -1606,6 +1606,7 @@ def mark_collected(*, order: Order, changed_by=None) -> Order:
     order.delivered_at = timezone.now()
     order.fulfillment_method = FulfillmentMethod.COUNTER
     order.save(update_fields=["delivered_at", "fulfillment_method", "updated_at"])
+    _commit_open_reservations(order=order, notes="Collected from the store", changed_by=changed_by)
     return _apply_transition(
         order=order, new_status=OrderStatus.DELIVERED, changed_by=changed_by,
         notes="Collected from the store.",

@@ -14,6 +14,7 @@ from apps.orders.models import (
     ShippingApprovalStatus,
     FulfilmentType,
 )
+from apps.inventory.exceptions import InsufficientStockError
 from apps.orders import services as order_services
 from audit.models import ActorType, AuditAction
 from audit.services.activity_logger import log_activity
@@ -459,6 +460,25 @@ def sync_tracking(*, shipment_id: str, source: str = ShipmentEventSource.POLLER)
     return shipment
 
 
+def _commit_stock_for_courier_update(order: Order, *, notes: str) -> None:
+    """
+    Take the order's stock off on_hand once the courier has it.
+
+    The courier is reporting what already happened, so a wrong stock count must
+    not stop the order's status from moving. The hold then stays open and is
+    logged, for staff to correct the count.
+    """
+    try:
+        order_services._commit_open_reservations(order=order, notes=notes)
+    except InsufficientStockError as exc:
+        logger.error(
+            "courier_update_stock_commit_failed",
+            order_id=str(order.id),
+            order_number=order.order_number,
+            error=str(exc),
+        )
+
+
 def _update_order_for_shipment_status(shipment: Shipment, *, source: str) -> None:
     target_order_status = _map_shipping_status_to_order_status(shipment.status)
     if not target_order_status:
@@ -477,6 +497,7 @@ def _update_order_for_shipment_status(shipment: Shipment, *, source: str) -> Non
                     notes="Moved to processing from shipping webhook/poller.",
                 )
             if order.status == OrderStatus.PROCESSING:
+                _commit_stock_for_courier_update(order, notes="Shipped — courier update")
                 order_services.transition_order(
                     order=order,
                     new_status=OrderStatus.SHIPPED,
@@ -500,6 +521,8 @@ def _update_order_for_shipment_status(shipment: Shipment, *, source: str) -> Non
                     notes="Moved to shipped before delivered sync.",
                 )
             if order.status == OrderStatus.SHIPPED:
+                # Nothing to do when shipping already committed it.
+                _commit_stock_for_courier_update(order, notes="Delivered — courier update")
                 order_services.transition_order(
                     order=order,
                     new_status=OrderStatus.DELIVERED,

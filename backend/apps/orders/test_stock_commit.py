@@ -20,6 +20,8 @@ from apps.orders import services as order_services
 from apps.orders.models import FulfilmentType, OrderStatus
 from apps.pos import order_service, services as pos_services
 from apps.pos.models import POSTerminal
+from apps.shipping import services as shipping_services
+from apps.shipping.models import Shipment, ShipmentStatus
 from core.exceptions import ConflictError
 
 
@@ -143,6 +145,84 @@ class StockCommitTests(TestCase):
             order_services.mark_completed(order=order, changed_by=self.staff)
         self.assertStock(on_hand=10, reserved=2)
         self.assertHolds(order, ReservationStatus.ACTIVE)
+
+    # ── Courier updates ───────────────────────────────────────
+
+    def courier_update(self, order, status):
+        shipment, _ = Shipment.objects.get_or_create(
+            order=order, defaults={"provider": "nimbuspost", "awb_code": "AWB1", "courier_name": "BlueDart"},
+        )
+        shipment.status = status
+        shipment.save()
+        shipping_services._update_order_for_shipment_status(shipment, source="webhook")
+        order.refresh_from_db()
+
+    def paid_online_order(self):
+        return order_services.mark_paid(order=self.online_order(), changed_by=self.staff)
+
+    def test_courier_shipped_then_delivered_is_deducted_once(self):
+        order = self.paid_online_order()
+
+        self.courier_update(order, ShipmentStatus.IN_TRANSIT)
+        self.assertEqual(order.status, OrderStatus.SHIPPED)
+        self.assertStock(on_hand=8, reserved=0)
+
+        self.courier_update(order, ShipmentStatus.OUT_FOR_DELIVERY)
+        self.courier_update(order, ShipmentStatus.DELIVERED)
+        self.assertEqual(order.status, OrderStatus.DELIVERED)
+        order_services.mark_completed(order=order, changed_by=self.staff)
+
+        self.assertStock(on_hand=8, reserved=0)
+        self.assertHolds(order, ReservationStatus.COMMITTED)
+        self.assertEqual(self.commits(order).count(), 1)
+
+    def test_courier_delivered_as_the_first_update_takes_the_stock_off(self):
+        order = self.paid_online_order()
+        self.courier_update(order, ShipmentStatus.DELIVERED)
+        self.assertEqual(order.status, OrderStatus.DELIVERED)
+        self.assertStock(on_hand=8, reserved=0)
+        self.assertEqual(self.commits(order).count(), 1)
+
+    def test_a_staff_shipped_order_is_not_deducted_again_by_the_courier(self):
+        order = self.ship(self.online_order())
+        self.courier_update(order, ShipmentStatus.DELIVERED)
+        self.assertEqual(order.status, OrderStatus.DELIVERED)
+        self.assertStock(on_hand=8, reserved=0)
+        self.assertEqual(self.commits(order).count(), 1)
+
+    def test_a_wrong_stock_count_does_not_block_the_courier_status(self):
+        order = self.paid_online_order()
+        WarehouseStock.objects.filter(variant=self.variant).update(on_hand=1, available=-1)
+        self.courier_update(order, ShipmentStatus.IN_TRANSIT)
+        self.assertEqual(order.status, OrderStatus.SHIPPED)
+        self.assertStock(on_hand=1, reserved=2)
+        self.assertHolds(order, ReservationStatus.ACTIVE)
+
+    def test_a_courier_cancellation_before_shipping_releases_the_stock(self):
+        order = self.paid_online_order()
+        self.courier_update(order, ShipmentStatus.CANCELLED)
+        self.assertEqual(order.status, OrderStatus.CANCELLED)
+        self.assertStock(on_hand=10, reserved=0)
+        self.assertHolds(order, ReservationStatus.RELEASED)
+
+    # ── Store pickup ──────────────────────────────────────────
+
+    def test_a_collected_pickup_takes_its_stock_off_the_shelf(self):
+        order = self.online_order()
+        order.fulfilment_type = FulfilmentType.PICKUP
+        order.save(update_fields=["fulfilment_type"])
+        order_services.mark_paid(order=order, changed_by=self.staff)
+        order_services.mark_ready_for_pickup(order=order, changed_by=self.staff)
+        self.assertStock(on_hand=10, reserved=2)  # waiting in the shop
+
+        order = order_services.mark_collected(order=order, changed_by=self.staff)
+        self.assertEqual(order.status, OrderStatus.DELIVERED)
+        self.assertStock(on_hand=8, reserved=0)
+        order_services.mark_completed(order=order, changed_by=self.staff)
+
+        self.assertStock(on_hand=8, reserved=0)
+        self.assertHolds(order, ReservationStatus.COMMITTED)
+        self.assertEqual(self.commits(order).count(), 1)
 
     # ── Cancelled ─────────────────────────────────────────────
 
