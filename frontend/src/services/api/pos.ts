@@ -315,6 +315,8 @@ export interface PaymentState {
   contact_name: string;
   contact_phone: string;
   contact_email: string;
+  contact_date_of_birth?: string | null;
+  contact_anniversary_date?: string | null;
   /** The order's own lines — what "back to cart" refills from. */
   items: Array<{ variant_id: string; quantity: number; price?: string; price_reason?: string }>;
   /** Quick-item lines on the order (absent from older servers). */
@@ -389,6 +391,9 @@ export interface CustomerHistorySummary {
   orders: number;
   spent: string;
   last_order: string | null;
+  /** ISO yyyy-mm-dd, from the account or a past sale in the same name. */
+  date_of_birth?: string | null;
+  anniversary_date?: string | null;
 }
 
 /** Someone who has bought here: an account, or just a phone number on past sales. */
@@ -396,8 +401,6 @@ export interface PosCustomer extends CustomerHistorySummary {
   other_names: string[];
   phone: string;
   account_id: string | null;
-  date_of_birth: string | null;
-  anniversary_date: string | null;
 }
 
 /** A discount on the whole bill, chosen in the cart. */

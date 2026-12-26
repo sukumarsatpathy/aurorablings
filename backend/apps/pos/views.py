@@ -1018,7 +1018,11 @@ class CustomerLookupView(APIView):
         # customers give no email, so they have orders but no account.
         from apps.pos import customers
         past = customers.summary(customers.phone_key(phone))
-        history = {k: past[k] for k in ("key", "name", "email", "orders", "spent", "last_order")}
+        history = {k: past[k] for k in (
+            "key", "name", "email", "orders", "spent", "last_order",
+            # So a regular without an account is not asked again either.
+            "date_of_birth", "anniversary_date",
+        )}
 
         if match.conflict and match.user is None:
             return Response({
@@ -1032,6 +1036,8 @@ class CustomerLookupView(APIView):
             return Response({"found": False, "conflict": False, "reason": match.reason, "history": history})
 
         user = match.user
+        # Given on an earlier sale but never saved to the account.
+        on_orders = past if past["account_id"] == str(user.id) else {}
         return Response({
             "found": True,
             "conflict": match.conflict,
@@ -1047,9 +1053,12 @@ class CustomerLookupView(APIView):
                 # than asking a regular for their birthday every visit, and so
                 # a wrong one can be corrected at the counter. Dates only —
                 # this stays a greeting aid, not a customer export.
-                "date_of_birth": user.date_of_birth.isoformat() if user.date_of_birth else None,
+                "date_of_birth": (
+                    user.date_of_birth.isoformat() if user.date_of_birth else on_orders.get("date_of_birth")
+                ),
                 "anniversary_date": (
-                    user.anniversary_date.isoformat() if user.anniversary_date else None
+                    user.anniversary_date.isoformat() if user.anniversary_date
+                    else on_orders.get("anniversary_date")
                 ),
             },
         })

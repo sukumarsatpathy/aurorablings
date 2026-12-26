@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import posService, { type CustomerLookup } from '@/services/api/pos';
 
 import { money } from './money';
+import { PhoneField } from './PhoneField';
 
 export interface CounterCustomer {
   name: string;
@@ -32,6 +33,11 @@ const EMPTY: CounterCustomer = {
   name: '', phone: '', email: '', createAccount: true,
   dateOfBirth: '', anniversaryDate: '',
 };
+
+type Filled = Partial<Pick<CounterCustomer, 'name' | 'email' | 'dateOfBirth' | 'anniversaryDate'>>;
+
+const tidy = (name: string) => name.trim().split(/\s+/).join(' ').toLowerCase();
+const firstWord = (name: string) => tidy(name).split(' ')[0];
 
 /** Today as yyyy-mm-dd — nobody's birthday is in the future. */
 const TODAY = new Date().toISOString().slice(0, 10);
@@ -70,6 +76,39 @@ export function CustomerPanel({ value, onChange, onFind, onViewPurchases }: Prop
 
   const update = (patch: Partial<CounterCustomer>) => onChange({ ...draft, ...patch });
 
+  // What the last lookup filled in, as opposed to what staff typed.
+  const filled = useRef<Filled>({});
+
+  /** A different number is a different person: take back what the last one filled in. */
+  const changePhone = (phone: string) => {
+    if (phone === draft.phone) return;
+    const patch: Partial<CounterCustomer> = { phone, id: undefined, existing: false, orders: 0 };
+    if (draft.existing) patch.createAccount = true;
+    for (const field of ['name', 'email', 'dateOfBirth', 'anniversaryDate'] as const) {
+      if (draft[field] && draft[field] === filled.current[field]) patch[field] = '';
+    }
+    filled.current = {};
+    update(patch);
+  };
+
+  /**
+   * Families share a number. With no account to go by, the dates belong to the
+   * name they were given with, so another name must not keep them.
+   */
+  const changeName = (name: string) => {
+    const patch: Partial<CounterCustomer> = { name };
+    const from = filled.current;
+    if (!draft.existing && from.name) {
+      const same = firstWord(name) === firstWord(from.name);
+      for (const field of ['dateOfBirth', 'anniversaryDate'] as const) {
+        if (!from[field]) continue;
+        if (same && !draft[field] && firstWord(draft.name) !== firstWord(from.name)) patch[field] = from[field];
+        if (!same && draft[field] === from[field]) patch[field] = '';
+      }
+    }
+    update(patch);
+  };
+
   // Look the number up as soon as it is complete. Staff should not have to press
   // anything to find out they are serving a regular — and a till that says "new
   // customer" about someone who has shopped four times is how duplicate accounts
@@ -89,6 +128,12 @@ export function CustomerPanel({ value, onChange, onFind, onViewPurchases }: Prop
         if (!active) return;
         setLookup(result);
         if (result.found && result.customer) {
+          filled.current = {
+            name: result.customer.name,
+            email: result.customer.email,
+            dateOfBirth: result.customer.date_of_birth || '',
+            anniversaryDate: result.customer.anniversary_date || '',
+          };
           // Prefill from the account, but never overwrite something staff typed.
           onChange({
             ...draft,
@@ -108,12 +153,19 @@ export function CustomerPanel({ value, onChange, onFind, onViewPurchases }: Prop
           // No account, but perhaps a regular: most counter customers give a
           // number and no email, so their past sales are all there is.
           const past = result.history?.orders ? result.history : null;
+          filled.current = past
+            ? { name: past.name, dateOfBirth: past.date_of_birth || '', anniversaryDate: past.anniversary_date || '' }
+            : {};
+          // Someone else on a shared number does not get this person's dates.
+          const samePerson = Boolean(past) && (!draft.name.trim() || tidy(draft.name) === tidy(past?.name || ''));
           onChange({
             ...draft,
             id: undefined,
             existing: false,
             orders: past?.orders ?? 0,
             name: draft.name || past?.name || '',
+            dateOfBirth: draft.dateOfBirth || (samePerson && past?.date_of_birth) || '',
+            anniversaryDate: draft.anniversaryDate || (samePerson && past?.anniversary_date) || '',
           });
         }
       } catch {
@@ -221,18 +273,7 @@ export function CustomerPanel({ value, onChange, onFind, onViewPurchases }: Prop
   return (
     <div className="space-y-3 border-b border-border bg-card p-4">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <label className="block">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Phone — optional, checked first
-          </span>
-          <input
-            className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
-            inputMode="numeric"
-            maxLength={10}
-            value={draft.phone}
-            onChange={(e) => update({ phone: e.target.value.replace(/\D/g, '').slice(0, 10) })}
-          />
-        </label>
+        <PhoneField value={draft.phone} onChange={changePhone} />
         <label className="block">
           <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
             Name — optional
@@ -240,7 +281,7 @@ export function CustomerPanel({ value, onChange, onFind, onViewPurchases }: Prop
           <input
             className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
             value={draft.name}
-            onChange={(e) => update({ name: e.target.value })}
+            onChange={(e) => changeName(e.target.value)}
           />
         </label>
         <label className="block">

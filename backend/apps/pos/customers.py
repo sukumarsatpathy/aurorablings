@@ -110,6 +110,50 @@ def orders_for(key: str):
     raise UnknownCustomer("Unknown customer.")
 
 
+def _same_name(a, b) -> bool:
+    return " ".join((a or "").split()).casefold() == " ".join((b or "").split()).casefold()
+
+
+def _name_on(order) -> str:
+    return (order.contact_name or (order.user.get_full_name() if order.user_id else "")
+            or (order.shipping_address or {}).get("full_name") or "").strip()
+
+
+def occasion_dates(orders, name: str) -> dict:
+    """
+    The birthday and anniversary this person gave on past sales.
+
+    ``orders`` newest first; the latest date given wins. Only sales in the same
+    name count, because a family often shares one phone number.
+    """
+    found = {"date_of_birth": None, "anniversary_date": None}
+    if not (name or "").strip():
+        return found
+    for order in orders:
+        if _same_name(_name_on(order), name):
+            found["date_of_birth"] = found["date_of_birth"] or order.contact_date_of_birth
+            found["anniversary_date"] = found["anniversary_date"] or order.contact_anniversary_date
+    return found
+
+
+def earlier_occasion_dates(*, order, name: str) -> dict:
+    """Dates given on sales before this one that have no account of their own."""
+    phone = _full_phone(order.contact_phone)
+    who = Q()
+    if phone:
+        who |= Q(contact_phone__regex=_phone_pattern(phone, whole=True))
+    if order.guest_email:
+        who |= Q(guest_email__iexact=order.guest_email)
+    if not who:
+        return occasion_dates([], name)
+    earlier = (
+        _orders().filter(who, user__isnull=True).exclude(pk=order.pk)
+        .filter(Q(contact_date_of_birth__isnull=False) | Q(contact_anniversary_date__isnull=False))
+        .order_by("-created_at")[:50]
+    )
+    return occasion_dates(earlier, name)
+
+
 def summary(key: str) -> dict:
     kind, _, value = key.partition(":")
     orders = orders_for(key)
@@ -133,12 +177,16 @@ def summary(key: str) -> dict:
     if user and user.get_full_name().strip():
         names[user.get_full_name().strip().lower()] = user.get_full_name().strip()
     for o in recent:
-        name = (o.contact_name or (o.user.get_full_name() if o.user_id else "")
-                or (o.shipping_address or {}).get("full_name") or "").strip()
+        name = _name_on(o)
         if name:
             names.setdefault(name.lower(), name)
     names_list = list(names.values())
     email = user.email if user else next((o.guest_email for o in recent if o.guest_email), "")
+
+    # The account's own dates always win; past sales only fill what it lacks.
+    dates = occasion_dates(recent, names_list[0] if names_list else "")
+    for field in dates:
+        dates[field] = getattr(user, field, None) or dates[field]
 
     return {
         "key": key,
@@ -148,8 +196,7 @@ def summary(key: str) -> dict:
         "phone": phone_digits(value) if kind == "p" else (user.phone if user else ""),
         "email": email,
         "account_id": str(user.pk) if user else None,
-        "date_of_birth": user.date_of_birth.isoformat() if user and user.date_of_birth else None,
-        "anniversary_date": user.anniversary_date.isoformat() if user and user.anniversary_date else None,
+        **{field: value.isoformat() if value else None for field, value in dates.items()},
         "orders": totals["count"] or 0,
         "spent": str(totals["spent"] or 0),
         "last_order": recent[0].created_at if recent else None,
@@ -163,7 +210,8 @@ def search(query: str) -> dict:
         return {"results": [], "has_more": False}
 
     digits = re.sub(r"\D", "", query)
-    if digits and not re.search(r"[^\d\s+()\-]", query):
+    by_phone = bool(digits) and not re.search(r"[^\d\s+()\-]", query)
+    if by_phone:
         # 0 98765…, +91 98765… : the last ten digits are the number.
         digits = digits[-10:] if len(digits) > 10 else digits
         if len(digits) < MIN_QUERY:
@@ -192,11 +240,14 @@ def search(query: str) -> dict:
             keys.setdefault(key)
     for user in (
         _accounts().annotate(whole_name=Concat("first_name", Value(" "), "last_name"))
-        .filter(accounts).order_by("-date_joined")[:MAX_PEOPLE + 1]
+        .filter(accounts).order_by("-date_joined")[:SCAN_ORDERS if by_phone else MAX_PEOPLE + 1]
     ):
         keys.setdefault(_account_key(user))
 
     found = list(keys)
+    if by_phone:
+        # Typing a number starts at its beginning, so those come first.
+        found.sort(key=lambda key: not key.startswith(f"p:{digits}"))
     return {
         "results": [summary(key) for key in found[:MAX_PEOPLE]],
         "has_more": len(found) > MAX_PEOPLE,

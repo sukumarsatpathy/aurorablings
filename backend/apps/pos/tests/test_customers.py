@@ -69,6 +69,17 @@ class CustomerTraceTests(TestCase):
         for q in ("98765", "anita sahoo", "anita@x", "SAHOO"):
             self.assertEqual([p["account_id"] for p in self.find(q)], [str(user.id)], q)
 
+    def test_numbers_starting_with_the_digits_come_first(self):
+        self.account(phone="+91 98120 00001")
+        make(contact_name="Starts", contact_phone="9812345670")
+        for i in range(14):
+            make(contact_name=f"Middle {i}", contact_phone=f"70981200{i:02d}")
+        data = self.client.get(SEARCH, {"q": "9812"}).data
+        self.assertEqual({p["phone"] for p in data["results"][:2]}, {"9812345670", "9812000001"})
+        self.assertTrue(data["has_more"])
+        [person] = self.find("98123")
+        self.assertEqual(person["name"], "Starts")
+
     def test_one_person_not_one_row_per_order(self):
         for name in ("Meena Das", "Meena", "Rahul Das"):
             make(contact_name=name, contact_phone="9812345670")

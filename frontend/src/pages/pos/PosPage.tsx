@@ -216,6 +216,8 @@ export function PosPage() {
               phone: state.contact_phone,
               email: state.contact_email,
               createAccount: Boolean(state.contact_email),
+              dateOfBirth: state.contact_date_of_birth || '',
+              anniversaryDate: state.contact_anniversary_date || '',
             });
           }
         } else {
@@ -541,6 +543,8 @@ export function PosPage() {
         phone: state.contact_phone,
         email: state.contact_email,
         createAccount: Boolean(state.contact_email),
+        dateOfBirth: state.contact_date_of_birth || '',
+        anniversaryDate: state.contact_anniversary_date || '',
       });
     }
     setHeldOpen(false);
@@ -813,6 +817,8 @@ export function PosPage() {
                     phone: state.contact_phone,
                     email: state.contact_email,
                     createAccount: Boolean(state.contact_email),
+                    dateOfBirth: state.contact_date_of_birth || '',
+                    anniversaryDate: state.contact_anniversary_date || '',
                   });
                 }
               } catch {

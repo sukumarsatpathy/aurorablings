@@ -323,13 +323,24 @@ def _apply_occasion_dates(*, user: User, order) -> None:
     and a busy counter typing a rough guess must never overwrite it — the till
     is the lower-trust source here. Staff who need to *correct* a date do it
     through the occasions endpoint, which is explicit about overwriting.
+
+    The first time an account gets a sale, dates given on that person's earlier
+    sales are used for whatever this one lacks. Only the first time: afterwards
+    a blank may be the customer's own choice, and must stay blank.
     """
+    from apps.orders.models import Order
+
+    earlier = {}
+    if not Order.objects.filter(user=user).exclude(pk=order.pk).exists():
+        from apps.pos.customers import earlier_occasion_dates
+        earlier = earlier_occasion_dates(order=order, name=user.get_full_name())
+
     updates = {}
     for order_field, user_field in (
         ("contact_date_of_birth", "date_of_birth"),
         ("contact_anniversary_date", "anniversary_date"),
     ):
-        value = getattr(order, order_field, None)
+        value = getattr(order, order_field, None) or earlier.get(user_field)
         if value and getattr(user, user_field, None) is None:
             updates[user_field] = value
 

@@ -427,6 +427,10 @@ def payment_state(*, order: Order) -> dict:
         "contact_name": order.contact_name or "",
         "contact_phone": order.contact_phone or "",
         "contact_email": order.guest_email or "",
+        "contact_date_of_birth": order.contact_date_of_birth.isoformat() if order.contact_date_of_birth else None,
+        "contact_anniversary_date": (
+            order.contact_anniversary_date.isoformat() if order.contact_anniversary_date else None
+        ),
         # Handed over vs courier, and where it is going — so a resumed sale
         # comes back the way it was rung up.
         "fulfilment_type": order.fulfilment_type,
