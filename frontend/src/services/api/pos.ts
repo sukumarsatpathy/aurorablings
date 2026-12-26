@@ -68,6 +68,8 @@ export interface ShiftSummary {
   expenses?: ExpenseTotals & { items: ShiftExpenseRow[] };
   /** Advance bookings made on this shift, and booking money taken on it. */
   bookings?: { booked_count: number; advances_booked: string; booking_payments: string };
+  /** Open advances taken on this shift. Not sales; the cash is in expected_cash. */
+  advances?: { count: number; total: string; cash: string; paytm: string; phonepe: string };
 }
 
 /** An advance booking: part paid now, the balance on a due date. */
@@ -90,6 +92,48 @@ export interface PosBooking {
   created_by: string;
   cancelled_at: string | null;
   cancel_reason: string;
+}
+
+/** Money left before choosing any products. Comes off the customer's next bill. */
+export interface PosAdvance {
+  id: string;
+  number: string;
+  state: 'open' | 'overdue' | 'used' | 'cancelled';
+  contact_name: string;
+  contact_phone: string;
+  contact_email: string;
+  amount: string;
+  used: string;
+  remaining: string;
+  method: 'cash' | 'paytm' | 'phonepe';
+  upi_reference: string;
+  expected_date: string;
+  note: string;
+  /** Bills it has been used on. */
+  bills: Array<{ order_id: string; order_number: string; amount: string }>;
+  created_at: string;
+  created_by: string;
+  /** Unused and taken on the shift still open: may be removed as a wrong entry. */
+  can_void: boolean;
+  was_mistake: boolean;
+  cancel_reason: string;
+}
+
+/** What the advance slip prints. */
+export interface AdvanceSlip {
+  number: string;
+  date: string;
+  counter: string;
+  customer: { name: string; phone: string };
+  amount: string;
+  paid_by: string;
+  reference: string;
+  used: string;
+  remaining: string;
+  expected_date: string;
+  note: string;
+  terms: string;
+  store: ReceiptData['store'];
 }
 
 export interface ExpenseTotals {
@@ -332,6 +376,8 @@ export interface PaymentState {
   balance_due: string;
   /** Set when the sale is an advance booking. */
   booking?: PosBooking | null;
+  /** An open advance used on this sale, and how much of it. */
+  advance?: (PosAdvance & { used_here: string }) | null;
   /** Handed over at the counter, or sent by courier. */
   fulfilment_type?: 'carry_away' | 'ship' | 'pickup';
   shipping_address?: Record<string, unknown>;
@@ -616,6 +662,8 @@ const posService = {
     fulfilment_type?: 'carry_away' | 'ship' | 'pickup';
     shipping_address?: Record<string, unknown>;
     bill_discount?: BillDiscount;
+    /** An open advance to take off this bill. */
+    advance?: string;
     approver_email?: string;
     approver_password?: string;
   }): Promise<PosOrder> => {
@@ -681,6 +729,45 @@ const posService = {
   cancelBooking: async (bookingId: string, reason: string) => {
     const { data } = await apiClient.post(`/v1/pos/bookings/${bookingId}/cancel/`, { reason });
     return data as PosBooking;
+  },
+
+  // ── Open advances (products chosen later) ───────────────
+  advances: async (state: PosAdvance['state'] = 'open'): Promise<PosAdvance[]> => {
+    const { data } = await apiClient.get('/v1/pos/advances/', { params: { state } });
+    return data;
+  },
+
+  advance: async (id: string): Promise<PosAdvance> => {
+    const { data } = await apiClient.get(`/v1/pos/advances/${id}/`);
+    return data;
+  },
+
+  /** The till makes the id, so a repeated request can't take the money twice. */
+  takeAdvance: async (payload: {
+    id: string;
+    shift: string;
+    contact_name: string;
+    contact_phone: string;
+    contact_email?: string;
+    amount: string;
+    method: PosAdvance['method'];
+    upi_reference?: string;
+    expected_date: string;
+    note?: string;
+  }): Promise<PosAdvance> => {
+    const { data } = await apiClient.post('/v1/pos/advances/', payload);
+    return data;
+  },
+
+  /** Keeps the unused part. `mistake` removes a wrong entry instead (same shift only). */
+  cancelAdvance: async (id: string, reason: string, mistake = false): Promise<PosAdvance> => {
+    const { data } = await apiClient.post(`/v1/pos/advances/${id}/cancel/`, { reason, mistake });
+    return data;
+  },
+
+  advanceSlip: async (id: string): Promise<AdvanceSlip> => {
+    const { data } = await apiClient.get(`/v1/pos/advances/${id}/slip/`);
+    return data;
   },
 
   partPaidOrders: async (): Promise<PartPaidSale[]> => {
@@ -892,6 +979,8 @@ export interface ReceiptData {
   savings?: string;
   payments: ReceiptPayment[];
   balance_due: string;
+  /** Left on the customer's open advance after this bill; empty when nothing. */
+  advance_left?: string;
   /** Advance booking block, printed under the payments. */
   booking?: {
     due_date: string;

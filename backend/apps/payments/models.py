@@ -238,6 +238,9 @@ class TenderMethod(models.TextChoices):
     CASH      = "cash",      _("Cash")
     CARD      = "card",      _("Card machine")
     BANK_UPI  = "bank_upi",  _("Direct bank UPI")
+    # Money taken earlier as an open advance (pos.POSAdvance) and used on this
+    # order. Not money arriving now: it was counted on the day it was taken.
+    ADVANCE   = "advance",   _("Advance")
 
 
 class TenderStatus(models.TextChoices):

@@ -39,6 +39,7 @@ import posService, {
   type DiscountApproval,
   type HeldBill,
   type HeldBillData,
+  type PosAdvance,
   type PosOrder,
 } from '@/services/api/pos';
 import hamperService, { type HamperTemplate } from '@/services/api/hampers';
@@ -46,6 +47,15 @@ import settingsService from '@/services/api/settings';
 
 /** Codes we print on labels: 8 digits. Anything else in the box is a search. */
 const LOOKS_LIKE_BARCODE = /^\d{6,}$/;
+
+const customerFromAdvance = (a: PosAdvance): CounterCustomer => ({
+  name: a.contact_name,
+  phone: a.contact_phone,
+  email: a.contact_email,
+  createAccount: false,
+  dateOfBirth: '',
+  anniversaryDate: '',
+});
 
 type ScanNotice = { kind: 'ok' | 'error'; text: string; at: number };
 
@@ -97,6 +107,38 @@ export function PosPage() {
   const [expensesOpen, setExpensesOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
   const [bookingsOpen, setBookingsOpen] = useState(false);
+  // An open advance to take off this bill (the customer is choosing now). Only
+  // the id is kept across a reload; what is left on it is read from the server.
+  const [advance, setAdvance] = useState<PosAdvance | null>(null);
+  const attachAdvance = useCallback(async (id: string) => {
+    const found = await posService.advance(id);
+    setAdvance(Number(found.remaining) > 0 ? found : null);
+    return found;
+  }, []);
+  useEffect(() => {
+    const stored = sessionStorage.getItem('pos_active_advance');
+    // A sale already on the payment screen brings its own advance back.
+    if (!stored) return;
+    if (sessionStorage.getItem('pos_active_order')) {
+      sessionStorage.removeItem('pos_active_advance');
+      return;
+    }
+    attachAdvance(stored)
+      .then((a) => {
+        if (Number(a.remaining) > 0) setCustomer((now) => now || customerFromAdvance(a));
+      })
+      .catch(() => {
+        setScanNotice({ kind: 'error', text: "Could not reload the customer's advance. Choose it again in Bookings.", at: Date.now() });
+      });
+  }, [attachAdvance]);
+  const advanceId = advance?.id;
+  const advanceSeen = useRef(false);
+  useEffect(() => {
+    // Not on the first render: that would forget the id before it is read back.
+    if (advanceId) sessionStorage.setItem('pos_active_advance', advanceId);
+    else if (advanceSeen.current) sessionStorage.removeItem('pos_active_advance');
+    advanceSeen.current = advanceSeen.current || Boolean(advanceId);
+  }, [advanceId]);
   // Bills put aside while another customer is served; shared by every till.
   const [heldOpen, setHeldOpen] = useState(false);
   const [holding, setHolding] = useState(false);
@@ -406,6 +448,7 @@ export function PosPage() {
                 : { amount: cart.billOff.toFixed(2), reason: cart.billDiscount.reason },
             }
           : {}),
+        ...(advance ? { advance: advance.id } : {}),
         ...(approval ?? {}),
       });
       setOrder(created);
@@ -462,6 +505,7 @@ export function PosPage() {
   const resetTill = () => {
     setOrder(null);
     setCustomer(null);
+    setAdvance(null);
     resetDelivery();
     cart.clear();
     setActiveHamperKey(null);
@@ -798,8 +842,31 @@ export function PosPage() {
                 ? 'Clear or finish the cart first — collecting a balance uses the payment screen.'
                 : ''
           }
+          shiftId={shift.id}
+          customer={customer}
+          chooseDisabledReason={order ? 'Finish the sale on screen first.' : ''}
+          onChooseProducts={(chosen) => {
+            setAdvance(chosen);
+            setCustomer((now) =>
+              now && now.phone.endsWith(chosen.contact_phone) ? now : customerFromAdvance(chosen),
+            );
+            setBookingsOpen(false);
+            setOrderError('');
+            setMobileView('products');
+            setScanNotice({
+              kind: 'ok',
+              text: `Choose products for ${chosen.contact_name}. The advance comes off the bill.`,
+              at: Date.now(),
+            });
+          }}
+          onChanged={() => {
+            void refresh();
+            // It may be the one on this bill that was just cancelled.
+            if (advance) void attachAdvance(advance.id).catch(() => undefined);
+          }}
           onCollect={(booking) => {
             setBookingsOpen(false);
+            setAdvance(null);
             void (async () => {
               try {
                 const state = await posService.paymentState(booking.order_id);
@@ -863,6 +930,7 @@ export function PosPage() {
             setClosingShift(false);
             setOrder(null);
             setCustomer(null);
+            setAdvance(null);
             resetDelivery();
             cart.clear();
             sessionStorage.removeItem('pos_active_order');
@@ -913,20 +981,29 @@ export function PosPage() {
             onFinished={() => {
               setOrder(null);
               setCustomer(null);
+              setAdvance(null);
               resetDelivery();
               cart.clear();
               void refresh();
             }}
             onVoided={() => {
               setOrder(null);
+              setAdvance(null);
               resetDelivery();
               cart.clear();
               void refresh();
             }}
             // Back keeps the lines. Void throws them away — that is the whole
             // difference between the two, and why they are separate controls.
-            onBack={(lines, hampers) => {
+            onBack={(lines, hampers, usedAdvanceId) => {
               setOrder(null);
+              // The advance came back with the cart; read what is on it now.
+              if (usedAdvanceId) {
+                void attachAdvance(usedAdvanceId).catch(() => {
+                  setAdvance(null);
+                  setOrderError("Could not reload the customer's advance. Choose it again in Bookings.");
+                });
+              }
               void cart.replaceFromLines(lines, hampers);
               void refresh();
             }}
@@ -1010,6 +1087,14 @@ export function PosPage() {
           onHold={() => setHolding(true)}
           onDiscount={() => setDiscounting(true)}
           error={orderError}
+          advance={
+            advance && {
+              name: advance.contact_name,
+              number: advance.number,
+              remaining: Number(advance.remaining),
+              onRemove: () => setAdvance(null),
+            }
+          }
           hasHampers={cart.hampers.length > 0}
           blockReason={
             cart.emptyHamper

@@ -29,6 +29,8 @@ interface Props {
   hasHampers?: boolean;
   /** Why the sale can't be created yet (e.g. an empty hamper). */
   blockReason?: string;
+  /** The customer's open advance, taken off this bill when the sale is created. */
+  advance?: { name: string; number: string; remaining: number; onRemove: () => void } | null;
 }
 
 const money = (value: number | string) =>
@@ -60,6 +62,7 @@ export function CartPanel({
   hamperSection,
   hasHampers = false,
   blockReason = '',
+  advance = null,
 }: Props) {
   const isEmpty = entries.length === 0 && !hasHampers;
   const saved = entries.reduce((total, e) => total + entrySaving(e), 0) + billOff;
@@ -186,6 +189,33 @@ export function CartPanel({
           <p className="mt-1 text-xs font-semibold text-emerald-700">
             Discount: {money(saved)} off, already taken from the subtotal
           </p>
+        )}
+        {advance && (
+          <div className="mt-2 rounded-lg bg-violet-500/10 px-3 py-2 text-sm text-violet-900">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="min-w-0 truncate">
+                Advance · {advance.name} <span className="font-mono text-[11px]">{advance.number}</span>
+              </span>
+              <span className="tabular-nums">
+                − {money(isEmpty ? advance.remaining : Math.min(advance.remaining, indicativeSubtotal))}
+              </span>
+            </div>
+            {!isEmpty && (
+              <div className="flex items-baseline justify-between font-semibold">
+                <span>Balance to pay</span>
+                <span className="tabular-nums">{money(Math.max(0, indicativeSubtotal - advance.remaining))}</span>
+              </div>
+            )}
+            {!isEmpty && advance.remaining > indicativeSubtotal && (
+              <p className="mt-1 text-xs font-semibold">
+                {money(advance.remaining - indicativeSubtotal)} of the advance is not used. Offer one more piece, or it
+                stays for the next bill.
+              </p>
+            )}
+            <button type="button" onClick={advance.onRemove} className="mt-1 text-xs font-semibold underline">
+              Don't use the advance on this bill
+            </button>
+          </div>
         )}
         <p className="mt-1 text-[11px] text-muted-foreground">
           Indicative. Coupons and final pricing are applied when the sale is created.

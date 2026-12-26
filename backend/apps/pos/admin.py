@@ -1,7 +1,7 @@
 from django.contrib import admin
 
 from apps.pos.models import (
-    POSCashMovement, POSExpense, POSHeldBill, POSQuickItem, POSQuickSaleLine, POSShift, POSTerminal,
+    POSAdvance, POSCashMovement, POSExpense, POSHeldBill, POSQuickItem, POSQuickSaleLine, POSShift, POSTerminal,
 )
 
 
@@ -53,4 +53,18 @@ class POSHeldBillAdmin(admin.ModelAdmin):
     readonly_fields = [f.name for f in POSHeldBill._meta.fields]
 
     def has_add_permission(self, request):
+        return False
+
+
+@admin.register(POSAdvance)
+class POSAdvanceAdmin(admin.ModelAdmin):
+    list_display = ("number", "contact_name", "contact_phone", "amount", "method", "expected_date", "shift", "created_at", "cancelled_at")
+    list_filter = ("method",)
+    search_fields = ("contact_name", "contact_phone", "upi_reference")
+    readonly_fields = [f.name for f in POSAdvance._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
         return False

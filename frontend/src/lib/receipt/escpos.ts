@@ -1,4 +1,4 @@
-import type { ReceiptData } from '@/services/api/pos';
+import type { AdvanceSlip, ReceiptData } from '@/services/api/pos';
 
 /**
  * The 80 mm receipt as ESC/POS bytes, for printers driven straight from the
@@ -161,15 +161,18 @@ function fulfilment(b: Builder, r: ReceiptData) {
   }
 }
 
-function receipt(b: Builder, r: ReceiptData) {
-  const s = r.store;
+function storeHeader(b: Builder, s: ReceiptData['store'], title: string) {
   b.align('center').bold(true).size(2).lines(wrap(s.name, LINE_WIDTH / 2)).size(1).bold(false);
   if (s.tagline) b.lines(wrap(s.tagline));
   s.address_lines.forEach((a) => b.lines(wrap(a)));
   if (s.phone) b.line(`Ph: ${s.phone}`);
   const contact = [s.email, s.website].filter(Boolean).join(' | ');
   if (contact) b.lines(wrap(contact));
-  b.rule('=').bold(true).lines(wrap(r.title)).bold(false).align('left');
+  b.rule('=').bold(true).lines(wrap(title)).bold(false).align('left');
+}
+
+function receipt(b: Builder, r: ReceiptData) {
+  storeHeader(b, r.store, r.title);
 
   b.lines(wrap(`${r.number_label}: ${r.number}`)).line(`Date: ${r.date}`);
   if (r.cashier || r.counter) b.lines(cols(r.cashier ? `Cashier: ${r.cashier}` : '', r.counter ? `Counter: ${r.counter}` : ''));
@@ -195,6 +198,7 @@ function receipt(b: Builder, r: ReceiptData) {
     if (p.cash_received !== undefined) b.lines(cols('  Cash received / Change', `${p.cash_received} / ${p.change_given ?? '0.00'}`));
   });
   if (r.balance_due) b.bold(true).lines(cols('Balance due', r.balance_due)).bold(false);
+  if (r.advance_left) b.bold(true).lines(cols('Advance left for next bill', r.advance_left)).bold(false);
 
   const k = r.booking;
   if (k) {
@@ -238,17 +242,47 @@ function receipt(b: Builder, r: ReceiptData) {
   b.bold(false).align('left').rule('=');
 }
 
-/** One or more receipts, each followed by a feed and a cut. */
-export function receiptEscPos(receipts: ReceiptData[]): Uint8Array {
+/** The customer's proof of an open advance. */
+function advanceSlip(b: Builder, a: AdvanceSlip) {
+  storeHeader(b, a.store, 'ADVANCE SLIP');
+  b.line(`Advance No: ${a.number}`).line(`Date: ${a.date}`);
+  if (a.counter) b.line(`Counter: ${a.counter}`);
+  b.lines(wrap(`Customer: ${a.customer.name}${a.customer.phone ? ` (${a.customer.phone})` : ''}`));
+  b.rule('=').bold(true).size(2).lines(cols('ADVANCE', `Rs ${a.amount}`, LINE_WIDTH / 2)).size(1).bold(false).rule('=');
+  b.lines(cols('Paid by', a.paid_by));
+  if (a.reference) b.lines(cols('  Ref', a.reference));
+  if (a.used) b.lines(cols('Used so far', a.used)).bold(true).lines(cols('Left', a.remaining)).bold(false);
+  b.lines(cols('Choose products by', a.expected_date));
+  if (a.note) b.lines(wrap(`Note: ${a.note}`));
+  b.rule().lines(wrap(a.terms)).lines(wrap('Please bring this slip when you visit.')).rule('=');
+}
+
+function toPaper(print: (b: Builder, endPage: () => void) => void): Uint8Array {
   const b = new Builder();
   b.raw(ESC, 0x40); // initialise
   b.raw(ESC, 0x74, 0); // code page PC437 (plain ASCII is all we send)
-  receipts.forEach((r) => {
-    receipt(b, r);
+  print(b, () => {
     b.raw(ESC, 0x64, 4); // feed past the tear bar
     b.raw(GS, 0x56, 0x42, 0); // partial cut, if the printer has a cutter
   });
   return b.build();
+}
+
+/** One or more receipts, each followed by a feed and a cut. */
+export function receiptEscPos(receipts: ReceiptData[]): Uint8Array {
+  return toPaper((b, endPage) =>
+    receipts.forEach((r) => {
+      receipt(b, r);
+      endPage();
+    }),
+  );
+}
+
+export function advanceSlipEscPos(slip: AdvanceSlip): Uint8Array {
+  return toPaper((b, endPage) => {
+    advanceSlip(b, slip);
+    endPage();
+  });
 }
 
 /** Base64 for handing the bytes to the Android app. */

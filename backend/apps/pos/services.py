@@ -66,11 +66,13 @@ def open_shift(*, terminal: POSTerminal, staff, opening_float: Decimal = ZERO) -
 
 
 def cash_taken(shift: POSShift) -> Decimal:
-    """Cash collected as sales during this shift. Voided tenders don't count."""
+    """Cash collected during this shift: sales, and open advances. Voided ones don't count."""
+    from apps.pos.advances import cash_on_shift
+
     total = shift.tenders.filter(
         method=TenderMethod.CASH, status=TenderStatus.CAPTURED,
     ).aggregate(total=Sum("amount_applied"))["total"]
-    return (total or ZERO).quantize(Decimal("0.01"))
+    return ((total or ZERO) + cash_on_shift(shift)).quantize(Decimal("0.01"))
 
 
 def cash_movements_net(shift: POSShift) -> Decimal:
@@ -122,6 +124,8 @@ def close_shift(
     that is exactly when unmatched cash hides.  Forcing is allowed — a stall has
     to be able to pack up — but it is recorded in the close note.
     """
+    # Locked, so an advance can't be taken between the count and the close.
+    POSShift.objects.select_for_update().filter(pk=shift.pk).first()
     if not shift.is_open:
         raise ShiftError("This shift is already closed.")
 
@@ -293,6 +297,38 @@ def normalise_upi_reference(reference: str) -> str:
     return "".join(ch for ch in str(reference or "") if ch.isalnum()).upper()
 
 
+def check_upi_reference(*, provider: str, reference: str) -> str:
+    """The tidied reference; refused when too short, or a full one already used."""
+    from apps.payments.models import OrderTender
+    from apps.pos.models import POSAdvance
+
+    label = MANUAL_UPI_PROVIDERS[provider]
+    ref = normalise_upi_reference(reference)
+    if len(ref) < MIN_UPI_REFERENCE_LENGTH:
+        raise ShiftError(
+            f"Enter the UPI reference from the {label} app (at least the last "
+            f"{MIN_UPI_REFERENCE_LENGTH} characters)."
+        )
+
+    if len(ref) >= FULL_UPI_REFERENCE_LENGTH:
+        clash = (
+            OrderTender.objects
+            .filter(provider=provider, status=TenderStatus.CAPTURED, raw__upi_reference=ref)
+            .select_related("order")
+            .first()
+        )
+        if clash is not None:
+            raise ShiftError(
+                f"UPI reference {ref} is already recorded on order {clash.order.order_number}."
+            )
+        advance = POSAdvance.objects.filter(
+            method=provider, voided_at__isnull=True, upi_reference=ref,
+        ).first()
+        if advance is not None:
+            raise ShiftError(f"UPI reference {ref} is already recorded on advance {advance.number}.")
+    return ref
+
+
 @transaction.atomic
 def take_upi_tender(
     *, order: Order, shift: POSShift, staff, reference: str, provider: str = "paytm",
@@ -318,8 +354,6 @@ def take_upi_tender(
     last four digits, which can legitimately repeat. A full 12-digit reference
     *is* unique, so a repeat of one is refused instead.
     """
-    from apps.payments.models import OrderTender
-
     if not shift.is_open:
         raise ShiftError("Cannot take a payment against a closed shift.")
 
@@ -328,24 +362,7 @@ def take_upi_tender(
         raise ShiftError(f"Unknown UPI provider '{provider}'.")
     label = MANUAL_UPI_PROVIDERS[provider]
 
-    ref = normalise_upi_reference(reference)
-    if len(ref) < MIN_UPI_REFERENCE_LENGTH:
-        raise ShiftError(
-            f"Enter the UPI reference from the {label} app (at least the last "
-            f"{MIN_UPI_REFERENCE_LENGTH} characters)."
-        )
-
-    if len(ref) >= FULL_UPI_REFERENCE_LENGTH:
-        clash = (
-            OrderTender.objects
-            .filter(provider=provider, status=TenderStatus.CAPTURED, raw__upi_reference=ref)
-            .select_related("order")
-            .first()
-        )
-        if clash is not None:
-            raise ShiftError(
-                f"UPI reference {ref} is already recorded on order {clash.order.order_number}."
-            )
+    ref = check_upi_reference(provider=provider, reference=reference)
 
     outstanding = tender_service.balance_due(order)
     if outstanding <= ZERO:
@@ -432,7 +449,10 @@ def void_sale(*, order: Order, staff, reason: str) -> Order:
     # refund through an API — it is a ledger entry a person made. Voiding takes
     # it back out; the money itself is refunded from the Paytm for Business app.
     manual_upi_legs = captured.filter(method=TenderMethod.UPI, provider__in=list(MANUAL_UPI_PROVIDERS))
-    gateway_legs = captured.exclude(method=TenderMethod.CASH).exclude(pk__in=manual_upi_legs.values("pk"))
+    gateway_legs = (
+        captured.exclude(method__in=[TenderMethod.CASH, TenderMethod.ADVANCE])
+        .exclude(pk__in=manual_upi_legs.values("pk"))
+    )
     if gateway_legs.exists():
         raise ShiftError(
             "This sale has a settled gateway payment. Refund it through the refund "
@@ -443,6 +463,13 @@ def void_sale(*, order: Order, staff, reason: str) -> Order:
     for tender in captured.filter(method=TenderMethod.CASH):
         tender_service.void_tender(tender=tender, reason=f"sale voided: {reason}", changed_by=staff)
         refunded += tender.amount_applied
+
+    # An open advance used on this sale goes back to the customer's advance —
+    # no money moves, it was never in this sale's drawer.
+    advance_returned = ZERO
+    for tender in list(captured.filter(method=TenderMethod.ADVANCE)):
+        tender_service.void_tender(tender=tender, reason=f"sale voided: {reason}", changed_by=staff)
+        advance_returned += tender.amount_applied
 
     upi_to_refund = ZERO
     to_refund_by_provider = {key: ZERO for key in MANUAL_UPI_PROVIDERS}
@@ -469,6 +496,7 @@ def void_sale(*, order: Order, staff, reason: str) -> Order:
     # Not fields — read by the view so staff are told to refund the UPI part,
     # and from which app.
     order.paytm_upi_to_refund = to_refund_by_provider.get("paytm", ZERO)
+    order.advance_returned = advance_returned
     order.phonepe_upi_to_refund = to_refund_by_provider.get("phonepe", ZERO)
     return order
 
@@ -505,6 +533,7 @@ def shift_summary(shift: POSShift) -> dict:
     their own schedule and are shown here only so the total makes sense.
     """
     from apps.payments.models import OrderTender
+    from apps.pos import advances
 
     tenders = OrderTender.objects.filter(shift=shift, status=TenderStatus.CAPTURED)
 
@@ -543,6 +572,9 @@ def shift_summary(shift: POSShift) -> dict:
         "part_paid_open": open_part_paid_orders(shift).count(),
         # Advance bookings: booked on this shift, and booking money taken on it.
         "bookings": _shift_bookings(shift),
+        # Open advances taken on this shift (products chosen later). Not sales,
+        # so not in by_tender; the cash ones are in cash_taken / expected_cash.
+        "advances": advances.shift_summary(shift),
         # Money spent during the shift. Cash expenses are already inside
         # cash_movements_net (each is a pay_out); UPI ones are listed for the
         # books and do not touch the drawer.
@@ -559,7 +591,7 @@ def shift_summary(shift: POSShift) -> dict:
                 "by": getattr(t.collected_by, "email", "") if t.collected_by_id else "",
             }
             for t in tenders.filter(provider="paytm").select_related("order", "collected_by").order_by("created_at")
-        ],
+        ] + advances.upi_rows(shift, "paytm"),
         # The same, for the PhonePe QR — tick off against the PhonePe Business app.
         "phonepe_upi": [
             {
@@ -570,7 +602,7 @@ def shift_summary(shift: POSShift) -> dict:
                 "by": getattr(t.collected_by, "email", "") if t.collected_by_id else "",
             }
             for t in tenders.filter(provider="phonepe").select_related("order", "collected_by").order_by("created_at")
-        ],
+        ] + advances.upi_rows(shift, "phonepe"),
     }
 
 

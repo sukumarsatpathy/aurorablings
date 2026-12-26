@@ -478,3 +478,81 @@ class POSHeldBill(models.Model):
 
     def __str__(self):
         return f"Held bill {self.label or self.id}"
+
+
+# ─────────────────────────────────────────────────────────────
+#  Open advances — money now, products chosen later
+# ─────────────────────────────────────────────────────────────
+
+class POSAdvance(models.Model):
+    """
+    Money a customer leaves before choosing anything ("₹500 for a hamper, we'll
+    pick the pieces next week").
+
+    Not an order: nothing is reserved, priced or numbered as a sale. When the
+    customer comes back an ordinary cart is rung up and the advance is put on
+    that order as an ADVANCE tender (see ``pos.advances``). What is left over
+    stays here for their next bill.
+
+    How much is used is never stored — it is the sum of the uses whose tender is
+    still captured, so voiding a sale gives the money back by itself.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    contact_name = models.CharField(max_length=150)
+    contact_phone = models.CharField(max_length=20, db_index=True)
+    contact_email = models.EmailField(blank=True)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    method = models.CharField(
+        max_length=10, choices=[("cash", _("Cash")), ("paytm", _("Paytm")), ("phonepe", _("PhonePe"))],
+    )
+    upi_reference = models.CharField(max_length=64, blank=True, db_index=True)
+    expected_date = models.DateField(db_index=True, help_text="When the customer plans to choose the products.")
+    note = models.CharField(max_length=255, blank=True)
+    # The drawer (or UPI day) the money belongs to.
+    shift = models.ForeignKey(POSShift, on_delete=models.PROTECT, related_name="advances")
+    created_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    # Cancelled: the unused part is kept by the shop, never refunded.
+    kept_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancelled_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    cancel_reason = models.CharField(max_length=255, blank=True)
+    # Entered by mistake: as if it was never taken. Same shift only.
+    voided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = _("POS open advance")
+        verbose_name_plural = _("POS open advances")
+        ordering = ["expected_date", "created_at"]
+        constraints = [
+            models.CheckConstraint(check=models.Q(amount__gt=0), name="pos_advance_amount_positive"),
+        ]
+
+    @property
+    def number(self) -> str:
+        return f"ADV-{str(self.id)[:8].upper()}"
+
+    def __str__(self):
+        return f"{self.number} {self.contact_name} ₹{self.amount}"
+
+
+class POSAdvanceUse(models.Model):
+    """One bill an advance was used on. Counts only while its tender is captured."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    advance = models.ForeignKey(POSAdvance, on_delete=models.PROTECT, related_name="uses")
+    tender = models.OneToOneField(
+        "payments.OrderTender", on_delete=models.CASCADE, related_name="advance_use",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = _("POS advance use")
+        verbose_name_plural = _("POS advance uses")
+        ordering = ["created_at"]

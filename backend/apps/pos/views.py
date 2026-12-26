@@ -477,6 +477,8 @@ class VoidSaleView(APIView):
             "paytm_upi_to_refund": str(upi_to_refund) if upi_to_refund else "0.00",
             # Same, for UPI received on the PhonePe QR (refund from PhonePe Business).
             "phonepe_upi_to_refund": str(phonepe_to_refund) if phonepe_to_refund else "0.00",
+            # Put back on the customer's open advance, ready for another bill.
+            "advance_returned": str(getattr(order, "advance_returned", "0.00")),
         })
 
 
@@ -645,7 +647,7 @@ class POSOrderCreateView(APIView):
     permission_classes = [IsAuthenticated, IsStaffOrAdmin]
 
     def post(self, request):
-        from apps.pos import order_service
+        from apps.pos import advances, order_service
 
         payload = POSOrderCreateSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
@@ -684,7 +686,11 @@ class POSOrderCreateView(APIView):
                         order=order, percent=bill.get("percent"), amount=bill.get("amount"),
                         reason=bill["reason"], staff=request.user, approved_by=approver,
                     )
-        except order_service.POSOrderError as exc:
+                # Last: once money is on a sale its price can't change.
+                if data.get("advance"):
+                    advances.apply_to_order(advance_id=data["advance"], order=order, staff=request.user)
+                    order.refresh_from_db()
+        except (order_service.POSOrderError, advances.AdvanceError) as exc:
             return _bad(exc, status.HTTP_409_CONFLICT)
         except Exception as exc:  # stock/pricing failures from place_order
             return _bad(exc)
@@ -1638,6 +1644,77 @@ class BookingCancelView(APIView):
         except Exception as exc:  # order state machine refused
             return _bad(exc, status.HTTP_409_CONFLICT)
         return Response(bookings.serialise(booking))
+
+
+# ─────────────────────────────────────────────────────────────
+#  Open advances — money now, products chosen later
+#
+#  GET  /pos/advances/?state=open     → open (incl. overdue) | overdue | used | cancelled
+#  POST /pos/advances/                → take one
+#  GET  /pos/advances/{id}/           → one, as it stands now
+#  GET  /pos/advances/{id}/slip/      → the paper for the customer
+#  POST /pos/advances/{id}/cancel/    → keep the unused part, or undo a wrong entry
+#  Using one: POST /pos/orders/ with "advance": id
+# ─────────────────────────────────────────────────────────────
+
+class AdvanceListView(APIView):
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+
+    def get(self, request):
+        from apps.pos import advances
+
+        state = (request.query_params.get("state") or "open").strip().lower()
+        if state not in advances.STATES:
+            return _bad("Unknown advance state.")
+        return Response([advances.serialise(a) for a in advances.list_advances(state=state)])
+
+    def post(self, request):
+        from apps.pos import advances
+        from .serializers import TakeAdvanceSerializer
+
+        payload = TakeAdvanceSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = dict(payload.validated_data)
+        shift = POSShift.objects.filter(pk=data.pop("shift")).first()
+        if shift is None:
+            return _bad("No open shift with that id.", status.HTTP_409_CONFLICT)
+        try:
+            advance = advances.take(advance_id=data.pop("id"), shift=shift, staff=request.user, **data)
+        except advances.AdvanceError as exc:
+            return _bad(exc, status.HTTP_409_CONFLICT)
+        return Response(advances.serialise(advances.get(advance.pk)), status=status.HTTP_201_CREATED)
+
+
+class AdvanceDetailView(APIView):
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+    slip = False
+
+    def get(self, request, advance_id):
+        from apps.pos import advances
+
+        advance = advances.get(advance_id)
+        if advance is None:
+            return _bad("Advance not found.", status.HTTP_404_NOT_FOUND)
+        return Response(advances.slip(advance) if self.slip else advances.serialise(advance))
+
+
+class AdvanceCancelView(APIView):
+    permission_classes = [IsAuthenticated, IsStaffOrAdmin]
+
+    def post(self, request, advance_id):
+        from apps.pos import advances
+        from .serializers import CancelAdvanceSerializer
+
+        payload = CancelAdvanceSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        advance = advances.get(advance_id)
+        if advance is None:
+            return _bad("Advance not found.", status.HTTP_404_NOT_FOUND)
+        try:
+            advances.cancel(advance=advance, staff=request.user, **payload.validated_data)
+        except advances.AdvanceError as exc:
+            return _bad(exc, status.HTTP_409_CONFLICT)
+        return Response(advances.serialise(advances.get(advance_id)))
 
 
 # ─────────────────────────────────────────────────────────────

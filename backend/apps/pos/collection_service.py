@@ -392,7 +392,7 @@ def payment_state(*, order: Order) -> dict:
     lying response becomes a "PAID" on the till, which is exactly the failure the
     webhook-is-authoritative rule exists to prevent.
     """
-    from apps.pos import order_service
+    from apps.pos import advances, order_service
 
     order.refresh_from_db()
     discount_base, discount_excluded = order_service.manual_discount_scope(order)
@@ -476,6 +476,8 @@ def payment_state(*, order: Order) -> dict:
         "balance_due": str(tender_service.balance_due(order)),
         # Set when the sale is an advance booking (advance now, balance later).
         "booking": _booking(order),
+        # An open advance used on this sale (products were chosen later).
+        "advance": advances.for_order(order),
         # Lets the counter word its prompts for the rail actually in use.
         "upi_provider": counter_upi_provider(),
         "tenders": [

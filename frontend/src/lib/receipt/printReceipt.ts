@@ -1,6 +1,6 @@
-import { receiptService, type ReceiptData } from '@/services/api/pos';
+import posService, { receiptService, type AdvanceSlip, type ReceiptData } from '@/services/api/pos';
 
-import { receiptEscPos } from './escpos';
+import { advanceSlipEscPos, receiptEscPos } from './escpos';
 import { nativePrintAvailable, printBytes } from './nativePrinter';
 
 /**
@@ -99,8 +99,43 @@ function photosHtml(r: ReceiptData): string {
   ].join('');
 }
 
+function storeHtml(s: ReceiptData['store']): string {
+  return `<div class="center">
+      <div class="brand">${esc(s.name)}</div>
+      ${s.tagline ? `<div>${esc(s.tagline)}</div>` : ''}
+      ${s.address_lines.map((a) => `<div>${esc(a)}</div>`).join('')}
+      ${s.phone ? `<div>Ph: ${esc(s.phone)}</div>` : ''}
+      <div>${esc([s.email, s.website].filter(Boolean).join(' | '))}</div>
+    </div>`;
+}
+
+/** The customer's proof of an open advance. */
+function advanceSlipBody(a: AdvanceSlip): string {
+  return `<section class="receipt">
+    ${storeHtml(a.store)}
+    <div class="rule2"></div>
+    <div class="center title">ADVANCE SLIP</div>
+    <div>Advance No: ${esc(a.number)}</div>
+    <div>Date: ${esc(a.date)}</div>
+    ${a.counter ? `<div>Counter: ${esc(a.counter)}</div>` : ''}
+    <div class="wrap">Customer: ${esc(a.customer.name)}${a.customer.phone ? ` (${esc(a.customer.phone)})` : ''}</div>
+    <div class="rule2"></div>
+    ${row('ADVANCE', `Rs ${a.amount}`, 'total')}
+    <div class="rule2"></div>
+    ${row('Paid by', a.paid_by)}
+    ${a.reference ? row('  Ref', a.reference, 'small') : ''}
+    ${a.used ? row('Used so far', a.used) + row('Left', a.remaining, 'b') : ''}
+    ${row('Choose products by', a.expected_date)}
+    ${a.note ? `<div class="small wrap">Note: ${esc(a.note)}</div>` : ''}
+    <div class="rule"></div>
+    <div class="small wrap">${esc(a.terms)}</div>
+    <div class="small wrap">Please bring this slip when you visit.</div>
+    <div class="rule2"></div>
+    <div class="feed"></div>
+  </section>`;
+}
+
 function receiptBody(r: ReceiptData): string {
-  const s = r.store;
   const items = r.lines
     .map(
       (l, i) => `<tr>
@@ -125,13 +160,7 @@ function receiptBody(r: ReceiptData): string {
     .join('');
 
   return `<section class="receipt">
-    <div class="center">
-      <div class="brand">${esc(s.name)}</div>
-      ${s.tagline ? `<div>${esc(s.tagline)}</div>` : ''}
-      ${s.address_lines.map((a) => `<div>${esc(a)}</div>`).join('')}
-      ${s.phone ? `<div>Ph: ${esc(s.phone)}</div>` : ''}
-      <div>${esc([s.email, s.website].filter(Boolean).join(' | '))}</div>
-    </div>
+    ${storeHtml(r.store)}
     <div class="rule2"></div>
     <div class="center title">${esc(r.title)}</div>
     <div class="small wrap">${esc(r.number_label)}: ${esc(r.number)}</div>
@@ -155,6 +184,7 @@ function receiptBody(r: ReceiptData): string {
     ${r.savings ? `<div class="center b">You saved Rs ${esc(r.savings)}</div>` : ''}
     ${payments}
     ${r.balance_due ? row('Balance due', r.balance_due, 'b') : ''}
+    ${r.advance_left ? row('Advance left for next bill', r.advance_left, 'b') : ''}
     ${bookingHtml(r)}
     ${fulfilmentHtml(r)}
     ${photosHtml(r)}
@@ -197,9 +227,11 @@ const STYLES = `
   .feed { height: 10mm; }
 `;
 
+const pageHtml = (body: string) => `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Receipt</title>
+    <style>${STYLES}</style></head><body>${body}</body></html>`;
+
 export function receiptHtml(receipts: ReceiptData[]): string {
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Receipt</title>
-    <style>${STYLES}</style></head><body>${receipts.map(receiptBody).join('')}</body></html>`;
+  return pageHtml(receipts.map(receiptBody).join(''));
 }
 
 /**
@@ -211,6 +243,17 @@ export function receiptHtml(receipts: ReceiptData[]): string {
  */
 export function printReceipts(receipts: ReceiptData[]): Promise<void> {
   if (nativePrintAvailable()) return printBytes(receiptEscPos(receipts));
+  return printHtml(receiptHtml(receipts));
+}
+
+/** The customer's proof of an open advance, by the same route as a receipt. */
+export async function printAdvanceSlip(advanceId: string): Promise<void> {
+  const slip = await posService.advanceSlip(advanceId);
+  if (nativePrintAvailable()) return printBytes(advanceSlipEscPos(slip));
+  return printHtml(pageHtml(advanceSlipBody(slip)));
+}
+
+function printHtml(html: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const frame = document.createElement('iframe');
     frame.setAttribute('aria-hidden', 'true');
@@ -226,7 +269,7 @@ export function printReceipts(receipts: ReceiptData[]): Promise<void> {
       return;
     }
     doc.open();
-    doc.write(receiptHtml(receipts));
+    doc.write(html);
     doc.close();
 
     // Give layout a moment; print() blocks until the dialog (or kiosk job) is done.

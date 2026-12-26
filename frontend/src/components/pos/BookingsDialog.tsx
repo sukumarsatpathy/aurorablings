@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import posService, { type PosBooking } from '@/services/api/pos';
+import posService, { type PosAdvance, type PosBooking } from '@/services/api/pos';
 
+import { AdvancesList } from './AdvancesList';
 import { money } from './money';
 
 type Filter = 'open' | 'overdue' | 'settled' | 'cancelled';
@@ -12,6 +13,13 @@ interface Props {
   onCollect: (booking: PosBooking) => void;
   /** Collecting needs an empty till; say why when it isn't. */
   collectDisabledReason?: string;
+  shiftId: string;
+  customer?: { name: string; phone: string; email: string } | null;
+  /** Products chosen later: put the advance on the till and start choosing. */
+  onChooseProducts: (advance: PosAdvance) => void;
+  chooseDisabledReason?: string;
+  /** Money was taken or removed. */
+  onChanged: () => void;
 }
 
 const apiError = (err: unknown, fallback: string) => {
@@ -29,7 +37,18 @@ const day = (iso: string) =>
  * taken by any method — cash taken today lands in today's drawer. Cancelling
  * keeps the advance (it is non-refundable) and puts the pieces back on sale.
  */
-export function BookingsDialog({ onClose, onCollect, collectDisabledReason }: Props) {
+export function BookingsDialog({
+  onClose,
+  onCollect,
+  collectDisabledReason,
+  shiftId,
+  customer,
+  onChooseProducts,
+  chooseDisabledReason,
+  onChanged,
+}: Props) {
+  // Bookings have their products; advances are waiting for theirs.
+  const [tab, setTab] = useState<'bookings' | 'advances'>('bookings');
   const [filter, setFilter] = useState<Filter>('open');
   const [rows, setRows] = useState<PosBooking[]>([]);
   const [loading, setLoading] = useState(false);
@@ -74,6 +93,35 @@ export function BookingsDialog({ onClose, onCollect, collectDisabledReason }: Pr
           </button>
         </div>
 
+        <div className="mt-3 grid grid-cols-2 border-b border-border text-sm font-semibold" role="tablist">
+          {([
+            ['bookings', 'Bookings', 'products chosen, balance due'],
+            ['advances', 'Advances', 'products chosen later'],
+          ] as const).map(([key, name, hint]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={tab === key}
+              onClick={() => setTab(key)}
+              className={`px-2 py-2 ${tab === key ? 'border-b-2 border-primary text-foreground' : 'text-muted-foreground'}`}
+            >
+              {name}
+              <span className="block text-[10px] font-medium text-muted-foreground">{hint}</span>
+            </button>
+          ))}
+        </div>
+
+        {tab === 'advances' ? (
+          <AdvancesList
+            shiftId={shiftId}
+            customer={customer}
+            onChoose={onChooseProducts}
+            chooseDisabledReason={chooseDisabledReason}
+            onChanged={onChanged}
+          />
+        ) : (
+        <>
         <div className="mt-3 flex flex-wrap gap-2">
           {(['open', 'overdue', 'settled', 'cancelled'] as Filter[]).map((f) => (
             <button
@@ -146,6 +194,8 @@ export function BookingsDialog({ onClose, onCollect, collectDisabledReason }: Pr
             ))
           )}
         </div>
+        </>
+        )}
       </div>
     </div>
   );

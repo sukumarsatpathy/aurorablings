@@ -101,6 +101,12 @@ export function CloseShiftDialog({ shiftId, onCancel, onClosed, heldBills = 0 }:
                 <dt className="text-muted-foreground">Opening float</dt>
                 <dd className="tabular-nums">{money(Number(summary.opening_float))}</dd>
               </div>
+              {summary.advances && Number(summary.advances.cash) > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-muted-foreground">Cash advances (products chosen later)</dt>
+                  <dd className="tabular-nums">{money(Number(summary.advances.cash))}</dd>
+                </div>
+              )}
               {summary.expenses && Number(summary.expenses.cash) > 0 && (
                 <div className="flex justify-between">
                   <dt className="text-muted-foreground">Cash expenses (out of drawer)</dt>
@@ -166,6 +172,14 @@ export function CloseShiftDialog({ shiftId, onCancel, onClosed, heldBills = 0 }:
                 {summary.bookings.booked_count > 0 ? ` (advances ${money(Number(summary.bookings.advances_booked))})` : ''} ·
                 booking money taken on this shift {money(Number(summary.bookings.booking_payments))} (already in the
                 totals above). Bookings don't block closing — their balances are collected on the due date.
+              </p>
+            )}
+
+            {summary.advances && summary.advances.count > 0 && (
+              <p className="mt-3 rounded-lg bg-violet-500/10 px-3 py-2 text-xs text-violet-900">
+                Advances for products chosen later: {summary.advances.count} taken this shift,{' '}
+                {money(Number(summary.advances.total))} in all. Not counted in sales; the UPI ones are in the lists
+                above to match.
               </p>
             )}
 

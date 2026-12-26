@@ -163,6 +163,15 @@ def _booking(order: Order, balance) -> dict | None:
     }
 
 
+def _advance_left(order: Order) -> str:
+    """What stays on the customer's open advance after this bill; empty when nothing."""
+    from .advances import for_order
+
+    advance = for_order(order)
+    left = Decimal(advance["remaining"]) if advance else ZERO
+    return _money(left) if left > ZERO else ""
+
+
 def _hampers(order: Order) -> list[dict]:
     return [
         {
@@ -184,6 +193,8 @@ def _tender_label(method: str, provider: str) -> str:
         return f"Paid Online ({names[provider]})" if provider in names else "Paid Online"
     if method == "card":
         return "Paid by Card"
+    if method == "advance":
+        return "Advance paid earlier"
     if method == "bank_upi":
         return "Paid by Bank UPI"
     return f"Paid ({_humanise(method)})"
@@ -195,7 +206,7 @@ def _payments(order: Order) -> list[dict]:
     rows = []
     for t in order.tenders.filter(status=TenderStatus.CAPTURED).order_by("created_at"):
         raw = t.raw or {}
-        ref = raw.get("upi_reference") or (t.provider_ref if t.method != "cash" else "")
+        ref = raw.get("upi_reference") or raw.get("advance_number") or (t.provider_ref if t.method != "cash" else "")
         row = {
             "label": _tender_label(t.method, t.provider),
             "amount": _money(t.amount_applied),
@@ -363,6 +374,7 @@ def build_receipt(order: Order, *, copy_number: int | None = None) -> dict:
         "savings": _money(savings + coupon + manual) if savings > ZERO else "",
         "payments": _payments(order),
         "balance_due": _money(balance) if balance > ZERO else "",
+        "advance_left": _advance_left(order),
         "fulfilment": _fulfilment(order),
         "photos": _photos(order),
         "store": _store(),

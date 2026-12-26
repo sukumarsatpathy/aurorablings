@@ -248,6 +248,8 @@ class POSOrderCreateSerializer(OccasionDateValidationMixin, POSQuoteSerializer):
     # the receipt, without the customer wanting a login.
     create_account = serializers.BooleanField(default=True)
     shipping_address = serializers.DictField(required=False)
+    # An open advance to put on this sale.
+    advance = serializers.UUIDField(required=False, allow_null=True)
     notes = serializers.CharField(required=False, allow_blank=True, max_length=500)
 
 
@@ -367,6 +369,24 @@ class BookOrderSerializer(serializers.Serializer):
 
 class CancelBookingSerializer(serializers.Serializer):
     reason = serializers.CharField(max_length=255)
+
+
+class TakeAdvanceSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    shift = serializers.UUIDField()
+    contact_name = serializers.CharField(max_length=150)
+    contact_phone = serializers.CharField(max_length=20)
+    contact_email = serializers.EmailField(required=False, allow_blank=True, default="")
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+    method = serializers.ChoiceField(choices=["cash", "paytm", "phonepe"])
+    upi_reference = serializers.CharField(max_length=64, required=False, allow_blank=True, default="")
+    expected_date = serializers.DateField()
+    note = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class CancelAdvanceSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=255)
+    mistake = serializers.BooleanField(default=False)
 
 
 class CatalogueEditSerializer(serializers.Serializer):

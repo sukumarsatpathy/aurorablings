@@ -29,6 +29,8 @@ interface Props {
   onBack: (
     lines: Array<{ variant_id?: string; quick_item_id?: string; quantity: number }>,
     hampers?: NonNullable<PaymentState['hampers']>,
+    /** The open advance that was on the sale, now free again. */
+    advanceId?: string,
   ) => void;
   /** Name shown in the hold dialog when the sale has a customer. */
   customerName?: string;
@@ -83,7 +85,11 @@ export function PaymentStage({
   const balance = state?.balance_due ?? total;
   const paid = state?.amount_paid ?? '0';
   const settled = Number(balance) <= 0;
-  const partPaid = Number(paid) > 0 && !settled;
+  // An open advance is not money taken at this screen: until something else is
+  // paid the sale can still go back to the cart, and the advance with it.
+  const advance = state?.advance || null;
+  const advanceUsed = Number(advance?.used_here ?? 0);
+  const partPaid = Number(paid) - advanceUsed > 0.004 && !settled;
   const booking = justBooked || state?.booking || null;
   const isBooking = Boolean(booking && booking.state !== 'cancelled');
 
@@ -148,7 +154,7 @@ export function PaymentStage({
       // The order's own lines go back to the cart, so a sale survives being
       // stepped out of even if the tablet has been reloaded since it was rung up.
       await posService.voidSale(order.order_id, 'edited before payment');
-      onBack([...(state?.items ?? []), ...(state?.quick_items ?? [])], state?.hampers ?? []);
+      onBack([...(state?.items ?? []), ...(state?.quick_items ?? [])], state?.hampers ?? [], advance?.id);
     } catch (err: any) {
       setError((err?.response?.data?.detail || err?.response?.data?.message) || 'Could not return to the cart.');
     } finally {
@@ -316,10 +322,20 @@ export function PaymentStage({
 
         <div className="mt-4 flex items-baseline justify-between border-t border-border pt-4">
           <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            {settled ? 'Paid' : partPaid ? 'Still to collect' : 'Amount due'}
+            {settled ? 'Paid' : partPaid ? 'Still to collect' : advance ? 'Balance to pay' : 'Amount due'}
           </span>
           <span className="text-4xl font-semibold tabular-nums">{money(balance)}</span>
         </div>
+
+        {advance && (
+          <p className="mt-3 rounded-lg bg-violet-500/10 px-3 py-2 text-sm text-violet-900">
+            <strong>Advance used: {money(advanceUsed)}</strong> · {advance.contact_name}{' '}
+            <span className="font-mono text-xs">{advance.number}</span>
+            {Number(advance.remaining) > 0 && (
+              <span className="block text-xs">{money(advance.remaining)} stays for the customer's next bill.</span>
+            )}
+          </p>
+        )}
 
         {isBooking && booking && (
           <div className="mt-3 rounded-lg bg-violet-500/10 px-3 py-2 text-sm text-violet-900">
@@ -334,7 +350,8 @@ export function PaymentStage({
         {partPaid && !isBooking && (
           <p className="mt-3 rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-800">
             <strong>Part paid.</strong> {money(paid)} of {money(total)} collected. Finish the
-            balance, or void the sale — voiding refunds the cash from the drawer.
+            balance, or void the sale — voiding refunds the cash from the drawer
+            {advance ? ' and puts the advance back' : ''}.
           </p>
         )}
 
@@ -559,7 +576,9 @@ export function PaymentStage({
           warning={
             manualOff > 0 && !keepsDiscount
               ? 'The manual discount on this sale is not kept. Enter it again when the bill is opened.'
-              : undefined
+              : advance
+                ? `The advance goes back to Bookings → Advances. Choose it there again when you finish this bill.`
+                : undefined
           }
           onClose={() => setDialog('none')}
           onHold={holdSale}
